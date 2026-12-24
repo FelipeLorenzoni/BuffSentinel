@@ -6,6 +6,7 @@
 ## X-License: MIT
 ## X-Curse-Project-ID: 1899257
 ## IconTexture: Interface\Icons\INV_Potion_93
+## OptionalDeps: Auctionator
 ## SavedVariables: BuffSentinelDB
 ## SavedVariablesPerCharacter: BuffSentinelCharDB
 

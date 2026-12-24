@@ -224,6 +224,8 @@ local function fillCovers()
     if isItem then
         local limit = BS:LowStockOf(entry)
         coverPanel.stock.value:SetText(limit == 0 and "off" or tostring(limit))
+        local restock = BS:RestockOf(entry)
+        coverPanel.stock.restock:SetText(restock == 0 and "off" or tostring(restock))
     end
 
     -- equivalent buffs (not for weapon enchants)
@@ -276,32 +278,44 @@ local function createCoverPanel()
     p.title:SetWidth(COVER_W - 20)
     p.title:SetJustifyH("LEFT")
 
-    -- low stock: [-] N [+]
+    -- stock: two aligned rows of "caption  [-] N [+]"
     p.stock = CreateFrame("Frame", nil, p)
     p.stock:SetPoint("TOPLEFT", 10, -50)
-    p.stock:SetSize(COVER_W - 20, 44)
-    local stockCaption = newText(p.stock, "GameFontNormalSmall", "Low stock below:")
-    stockCaption:SetPoint("TOPLEFT", 0, -6)
-    local function stepStock(delta)
+    p.stock:SetSize(COVER_W - 20, 100)
+    local function stockRow(y, caption, onStep)
+        local text = newText(p.stock, "GameFontNormalSmall", caption)
+        text:SetPoint("TOPLEFT", 0, y)
+        local minus = newButton(p.stock, "-", 24, function() onStep(-1) end)
+        minus:SetPoint("TOPLEFT", 112, y + 5)
+        local value = newText(p.stock, "GameFontHighlight")
+        value:SetWidth(40)
+        value:SetPoint("LEFT", minus, "RIGHT", 2, 0)
+        local plus = newButton(p.stock, "+", 24, function() onStep(1) end)
+        plus:SetPoint("LEFT", value, "RIGHT", 2, 0)
+        return value
+    end
+    p.stock.value = stockRow(-6, "Low stock below:", function(delta)
         local _, entry = coverEntryIndex()
         if entry then BS:SetLowStock(entry, BS:LowStockOf(entry) + delta) end
-    end
-    local minus = newButton(p.stock, "-", 24, function() stepStock(-1) end)
-    minus:SetPoint("LEFT", stockCaption, "RIGHT", 6, 0)
-    p.stock.value = newText(p.stock, "GameFontHighlight")
-    p.stock.value:SetWidth(36)
-    p.stock.value:SetPoint("LEFT", minus, "RIGHT", 2, 0)
-    local plus = newButton(p.stock, "+", 24, function() stepStock(1) end)
-    plus:SetPoint("LEFT", p.stock.value, "RIGHT", 2, 0)
+    end)
+    -- restock target: steps of 1 up to 20, then of 5
+    p.stock.restock = stockRow(-34, "Restock to:", function(delta)
+        local _, entry = coverEntryIndex()
+        if not entry then return end
+        local v = BS:RestockOf(entry)
+        if delta > 0 then v = v < 20 and v + 1 or v + 5 else v = v <= 20 and v - 1 or v - 5 end
+        BS:SetRestock(entry, v)
+    end)
     local stockInfo = newText(p.stock, "GameFontDisableSmall",
-        "Below this, the count turns yellow and the alert lists it. 0 = off.")
-    stockInfo:SetPoint("TOPLEFT", stockCaption, "BOTTOMLEFT", 0, -10)
+        "Low stock: the count turns yellow and the alert lists it. Restock to: how many "
+        .. "\"Send to Auctionator\" buys up to. 0 = off.")
+    stockInfo:SetPoint("TOPLEFT", 0, -62)
     stockInfo:SetWidth(COVER_W - 20)
     stockInfo:SetJustifyH("LEFT")
 
     -- equivalent buffs
     p.covers = CreateFrame("Frame", nil, p)
-    p.covers:SetPoint("TOPLEFT", 0, -104)
+    p.covers:SetPoint("TOPLEFT", 0, -160)
     p.covers:SetPoint("BOTTOMRIGHT", 0, 44)
     local coversTitle = newText(p.covers, "GameFontNormal", "Equivalent buffs")
     coversTitle:SetPoint("TOPLEFT", 10, 0)
@@ -312,10 +326,10 @@ local function createCoverPanel()
     info:SetPoint("TOPLEFT", coversTitle, "BOTTOMLEFT", 0, -4)
     info:SetWidth(COVER_W - 20)
     info:SetJustifyH("LEFT")
-    p.pane = newPane(p.covers, 8, -76, COVER_W - 16, WIN_H - 104 - 44 - 80)
+    p.pane = newPane(p.covers, 8, -76, COVER_W - 16, WIN_H - 160 - 44 - 80)
 
     p.noCovers = newText(p, "GameFontDisableSmall", "Weapon enchants have no equivalent buffs.")
-    p.noCovers:SetPoint("TOPLEFT", 10, -110)
+    p.noCovers:SetPoint("TOPLEFT", 10, -166)
     p.noCovers:SetWidth(COVER_W - 20)
     p.noCovers:SetJustifyH("LEFT")
 
@@ -716,8 +730,34 @@ local function createWindow()
         "Tip: drag an item from your bags onto this window to add it. Bind a key to "
         .. "\"Use next missing buff\" (Key Bindings > BuffSentinel) to rebuff with one key.")
     hint:SetPoint("TOPLEFT", listPane, "BOTTOMLEFT", 2, -10)
-    hint:SetWidth(LIST_W)
+    hint:SetWidth(LIST_W - 170)
     hint:SetJustifyH("LEFT")
+
+    -- export what needs restocking to an Auctionator shopping list
+    local shop = newButton(f, "Send to Auctionator", 160, function() BS:SendToAuctionator() end)
+    shop:SetPoint("TOPRIGHT", listPane, "BOTTOMRIGHT", 0, -6)
+    shop:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Send to Auctionator")
+        if not BS:HasAuctionator() then
+            GameTooltip:AddLine("Auctionator is not installed or not enabled.", 1, 0.3, 0.3, true)
+            GameTooltip:Show()
+            return
+        end
+        GameTooltip:AddLine("Creates the shopping list \"BuffSentinel\" with every item below its "
+            .. "\"Restock to\" amount (set it in each item's ... settings).", 1, 1, 1, true)
+        local list = BS:ShoppingList()
+        if #list == 0 then
+            GameTooltip:AddLine("Nothing to buy right now.", 0.6, 0.6, 0.6)
+        else
+            GameTooltip:AddLine(" ")
+            for _, item in ipairs(list) do
+                GameTooltip:AddDoubleLine(item.name, "x" .. item.quantity, 1, 1, 1, 1, 0.82, 0)
+            end
+        end
+        GameTooltip:Show()
+    end)
+    shop:SetScript("OnLeave", GameTooltip_Hide)
 
     -- options
     local divider = f:CreateTexture(nil, "ARTWORK")

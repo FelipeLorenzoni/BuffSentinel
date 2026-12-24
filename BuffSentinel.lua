@@ -302,6 +302,83 @@ function BS:SetLowStock(entry, value)
     if self.onChange then self.onChange() end
 end
 
+------------------------------------------------------------------------ shopping list (Auctionator)
+-- Restock target, per item: entry.restock = how many you want to carry (nil = default, 0 = never
+-- buy). "Send to Auctionator" puts every item below its target in an Auctionator shopping list,
+-- with the missing amount as the quantity. Prices and buying are left to Auctionator.
+local DEFAULT_RESTOCK = { buff = 10, food = 20, mh = 10, oh = 10 }
+local SHOPPING_LIST_NAME = "BuffSentinel"
+
+function BS:RestockOf(entry)
+    if entry.type == "spell" then return 0 end
+    return entry.restock or DEFAULT_RESTOCK[entry.type] or 10
+end
+
+function BS:SetRestock(entry, value)
+    entry.restock = math.max(0, math.min(999, value))
+    if self.onChange then self.onChange() end
+end
+
+-- { { entry =, name =, quantity = }, ... } for every item below its restock target;
+-- second result: names of items skipped because the game hasn't loaded their name yet
+function BS:ShoppingList()
+    local list, notLoaded = {}, {}
+    for _, entry in ipairs(char.entries) do
+        local target = self:RestockOf(entry)
+        local count = self:EntryCount(entry)
+        if count and target > 0 and count < target then
+            local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.id)
+                or (GetItemInfo and GetItemInfo(entry.id))
+            if name then
+                list[#list + 1] = { entry = entry, name = name, quantity = target - count }
+            else
+                if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(entry.id) end
+                notLoaded[#notLoaded + 1] = "#" .. entry.id
+            end
+        end
+    end
+    return list, notLoaded
+end
+
+function BS:HasAuctionator()
+    return type(Auctionator) == "table" and type(Auctionator.API) == "table"
+        and type(Auctionator.API.v1) == "table"
+        and type(Auctionator.API.v1.CreateShoppingList) == "function"
+        and type(Auctionator.API.v1.ConvertToSearchString) == "function"
+end
+
+-- Create (or replace) the "BuffSentinel" shopping list in Auctionator. If the Auction House is
+-- open, Auctionator starts searching it right away.
+function BS:SendToAuctionator()
+    if not self:HasAuctionator() then
+        chat("Auctionator is not installed or not enabled.")
+        return false
+    end
+    local list, notLoaded = self:ShoppingList()
+    if #notLoaded > 0 then
+        chat("some item names are still loading (" .. table.concat(notLoaded, ", ") .. "); try again in a moment.")
+    end
+    if #list == 0 then
+        if #notLoaded == 0 then chat("nothing to buy: every item is at its restock target.") end
+        return false
+    end
+    local api = Auctionator.API.v1
+    local searchStrings = {}
+    for _, item in ipairs(list) do
+        local ok, search = pcall(api.ConvertToSearchString, ADDON_NAME,
+            { searchString = item.name, isExact = true, categoryKey = "", quantity = item.quantity })
+        if ok and type(search) == "string" then searchStrings[#searchStrings + 1] = search end
+    end
+    local ok, err = pcall(api.CreateShoppingList, ADDON_NAME, SHOPPING_LIST_NAME, searchStrings)
+    if not ok then
+        chat("Auctionator refused the list: " .. tostring(err))
+        return false
+    end
+    chat(("sent %d item%s to the Auctionator shopping list \"%s\". Open the Auction House > Shopping tab.")
+        :format(#searchStrings, #searchStrings == 1 and "" or "s", SHOPPING_LIST_NAME))
+    return true
+end
+
 -- the game tooltip for an entry (item or spell), on a GameTooltip already owned by a frame
 function BS:FillTooltip(entry)
     if entry.type == "spell" then

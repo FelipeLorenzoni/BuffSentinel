@@ -7,3 +7,6 @@ desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# crash dumps from the shell
+*.stackdump

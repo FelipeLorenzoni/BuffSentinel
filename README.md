@@ -14,6 +14,7 @@ Made for **WoW Forever**.
 - **Equivalent buffs** - a stronger buff that doesn't stack counts as up (Fortitude instead of a Scroll of Stamina). Add your own per item.
 - **Alerts before the fight** - on ready check, when entering a dungeon or raid, and after resurrecting there, a small panel lists what is missing and what is running low. It fades out on its own, can be dragged anywhere, and has an X to close it.
 - **Low stock** - set a limit per item; below it the count turns yellow and the alert lists it.
+- **Shopping list for Auctionator** - set a *Restock to* amount per item, click **Send to Auctionator** in the editor, and every item below its target lands in the Auctionator shopping list "BuffSentinel" with the amount you need. Prices and buying are up to Auctionator.
 - **Not in bags** - choose how missing items you don't carry are shown: glow, dim, or hide.
 - **Test warnings** - preview every kind of warning with your own list and settings.
 - Food is matched by any *Well Fed*; weapon stones and oils by the weapon enchant. Buffs the addon doesn't know yet are learned the first time you use the item.

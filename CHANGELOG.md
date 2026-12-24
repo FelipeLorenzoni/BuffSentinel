@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- "Send to Auctionator" button in the editor: creates the Auctionator shopping list "BuffSentinel" with every item below its new per-item "Restock to" amount (default 10, food 20), quantity = what is missing.
+
 ## 0.9.0 (beta)
 
 First public release.
