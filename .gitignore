@@ -1,0 +1,9 @@
+# release packages are built outside the repo
+*.zip
+
+# OS / editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
