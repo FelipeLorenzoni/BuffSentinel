@@ -2,13 +2,14 @@
 ## Title: BuffSentinel
 ## Notes: Shows only the consumable buffs you are missing, with a glow. Click to use.
 ## Author: Tasdingao
-## Version: 0.9.0
+## Version: 0.10.0
 ## X-License: MIT
 ## X-Curse-Project-ID: 1899257
-## IconTexture: Interface\Icons\INV_Potion_93
+## IconTexture: Interface\AddOns\BuffSentinel\logo
 ## OptionalDeps: Auctionator
 ## SavedVariables: BuffSentinelDB
 ## SavedVariablesPerCharacter: BuffSentinelCharDB
 
 BuffSentinel.lua
+Presets.lua
 Editor.lua
