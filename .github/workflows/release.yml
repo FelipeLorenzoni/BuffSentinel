@@ -26,6 +26,10 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0 # the packager reads tags and history
 
+      # tags made before .pkgmeta existed (v0.10.0) use the one on main
+      - name: Packaging config
+        run: test -f .pkgmeta || git show origin/main:.pkgmeta > .pkgmeta
+
       - name: Run tests
         run: |
           sudo apt-get update -qq
