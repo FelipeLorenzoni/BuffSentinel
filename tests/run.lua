@@ -1,0 +1,362 @@
+-- BuffSentinel tests: run from the repository root with  lua tests/run.lua
+-- Loads the real addon files on top of tests/wow_stub.lua and checks the logic.
+
+package.path = "./tests/?.lua;" .. package.path
+local stub = require("wow_stub")
+
+local ns = {}
+for _, file in ipairs({ "BuffSentinel.lua", "Presets.lua", "Editor.lua" }) do
+    local chunk = assert(loadfile(file))
+    chunk("BuffSentinel", ns)
+end
+local BS = ns.BS
+stub.fire("ADDON_LOADED", "BuffSentinel")
+stub.fire("PLAYER_LOGIN")
+
+------------------------------------------------------------------------ tiny test runner
+local passed, failed = 0, 0
+local function test(name, fn)
+    local ok, err = pcall(fn)
+    if ok then passed = passed + 1 else failed = failed + 1 print("FAIL  " .. name .. "\n      " .. tostring(err)) end
+end
+local function eq(a, b, msg)
+    if a ~= b then error((msg or "values differ") .. ": expected " .. tostring(b) .. ", got " .. tostring(a), 2) end
+end
+local function truthy(v, msg) if not v then error(msg or "expected a true value", 2) end end
+
+local function resetList()
+    wipe(BS:Entries())
+    stub.bags = {}
+end
+
+------------------------------------------------------------------------ money
+test("Money formats copper, silver and gold", function()
+    eq(BS:Money(5), "5|cffeda55fc|r")
+    eq(BS:Money(250), "2|cffc7c7cfs|r 50|cffeda55fc|r")
+    eq(BS:Money(123456), "12|cffffd700g|r 34|cffc7c7cfs|r")
+    eq(BS:Money(nil), "?")
+end)
+
+------------------------------------------------------------------------ list rules
+test("Add refuses the same item twice", function()
+    resetList()
+    truthy(BS:Add(13452, "buff", true), "first add")
+    truthy(not BS:Add(13452, "buff", true), "second add must fail")
+    eq(#BS:Entries(), 1)
+end)
+
+test("Add allows the same stone once per hand", function()
+    resetList()
+    truthy(BS:Add(12404, "mh", true), "main hand")
+    truthy(BS:Add(12404, "oh", true), "off hand")
+    truthy(not BS:Add(12404, "oh", true), "off hand again must fail")
+    eq(#BS:Entries(), 2)
+end)
+
+test("Add is refused in combat", function()
+    resetList()
+    stub.combat = true
+    local ok = BS:Add(13452, "buff", true)
+    stub.combat = false
+    truthy(not ok, "must not add in combat")
+    eq(#BS:Entries(), 0)
+end)
+
+test("Swap reorders entries", function()
+    resetList()
+    BS:Add(1, "buff", true) BS:Add(2, "buff", true) BS:Add(3, "buff", true)
+    BS:Swap(1, 3)
+    eq(BS:Entries()[1].id, 3) eq(BS:Entries()[3].id, 1)
+end)
+
+------------------------------------------------------------------------ stock and shopping list
+test("Restock defaults: 10 for buffs, 20 for food, 0 for class buffs", function()
+    eq(BS:RestockOf({ id = 1, type = "buff" }), 10)
+    eq(BS:RestockOf({ id = 1, type = "food" }), 20)
+    eq(BS:RestockOf({ type = "spell", spell = "DRUID:motw" }), 0)
+end)
+
+test("Low stock warns below the limit only", function()
+    local e = { id = 1, type = "buff", lowStock = 3 }
+    truthy(BS:IsLowStock(e, 2), "2 < 3")
+    truthy(not BS:IsLowStock(e, 3), "3 is not low")
+    e.lowStock = 0
+    truthy(not BS:IsLowStock(e, 0), "0 = off")
+end)
+
+test("ShoppingList buys what is missing up to the restock target", function()
+    resetList()
+    stub.items[13452] = { name = "Elixir of the Mongoose" }
+    stub.items[4592] = { name = "Longjaw Mud Snapper" }
+    BS:Add(13452, "buff", true)
+    BS:Add(4592, "food", true)
+    BS:Entries()[1].restock = 10
+    stub.bags[13452] = 3          -- needs 7
+    stub.bags[4592] = 25          -- above the default 20: nothing
+    local list = BS:ShoppingList()
+    eq(#list, 1)
+    eq(list[1].name, "Elixir of the Mongoose")
+    eq(list[1].quantity, 7)
+end)
+
+test("ShoppingList skips items whose name hasn't loaded and reports them", function()
+    resetList()
+    BS:Add(999999, "buff", true)
+    local list, notLoaded = BS:ShoppingList()
+    eq(#list, 0)
+    eq(#notLoaded, 1)
+end)
+
+------------------------------------------------------------------------ cost
+test("CostPerHour uses the price and the item's duration", function()
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) return id == 13452 and 6000 or nil end } } }
+    stub.items[13452] = { name = "Elixir of the Mongoose", classID = 0, subClassID = 2 }  -- elixir: 60 min
+    eq(BS:CostPerHour(13452, "buff"), 6000)
+    stub.items[1180] = { name = "Scroll of Stamina", classID = 0, subClassID = 4 }        -- scroll: 30 min
+    Auctionator.API.v1.GetAuctionPriceByItemID = function() return 100 end
+    eq(BS:CostPerHour(1180, "buff"), 200)
+    stub.items[20750] = { name = "Wizard Oil" }                                           -- 5 x 30 min
+    eq(BS:CostPerHour(20750, "mh"), 40)
+    Auctionator = nil
+    eq(BS:CostPerHour(13452, "buff"), nil, "no price source")
+end)
+
+------------------------------------------------------------------------ presets
+local CLASS_SPECS = {}
+for _, class in ipairs(BS.PRESET_CLASSES) do CLASS_SPECS[class] = BS:PresetSpecs(class) end
+
+test("every class has at least one spec", function()
+    for class, specs in pairs(CLASS_SPECS) do truthy(#specs > 0, class .. " has no spec") end
+end)
+
+test("presets never use items above the chosen level", function()
+    for class, specs in pairs(CLASS_SPECS) do
+        for _, spec in ipairs(specs) do
+            for level = 1, 60 do
+                for _, tier in ipairs(BS.PRESET_TIERS) do
+                    for _, r in ipairs(BS:BuildPreset(class, spec.key, level, tier)) do
+                        truthy(r.req <= level, ("%s %s L%d %s: item %d needs level %d"):format(class, spec.key, level, tier, r.id, r.req))
+                    end
+                end
+            end
+        end
+    end
+end)
+
+test("presets: one food at most, and higher tiers never have fewer items", function()
+    for class, specs in pairs(CLASS_SPECS) do
+        for _, spec in ipairs(specs) do
+            for _, level in ipairs({ 10, 20, 30, 40, 50, 60 }) do
+                local last = 0
+                for _, tier in ipairs(BS.PRESET_TIERS) do
+                    local rows = BS:BuildPreset(class, spec.key, level, tier)
+                    local food = 0
+                    for _, r in ipairs(rows) do if r.type == "food" then food = food + 1 end end
+                    truthy(food <= 1, ("%s %s L%d %s has %d foods"):format(class, spec.key, level, tier, food))
+                    truthy(#rows >= last, ("%s %s L%d %s shrank"):format(class, spec.key, level, tier))
+                    last = #rows
+                end
+            end
+        end
+    end
+end)
+
+test("presets: no item twice except weapon buffs (one per hand)", function()
+    for class, specs in pairs(CLASS_SPECS) do
+        for _, spec in ipairs(specs) do
+            for _, tier in ipairs(BS.PRESET_TIERS) do
+                local seen = {}
+                for _, r in ipairs(BS:BuildPreset(class, spec.key, 60, tier)) do
+                    local key = r.type .. r.id
+                    truthy(not seen[key], ("%s %s %s repeats %s"):format(class, spec.key, tier, key))
+                    seen[key] = true
+                end
+            end
+        end
+    end
+end)
+
+test("level 60 Max presets have food and a stat elixir for every spec", function()
+    for class, specs in pairs(CLASS_SPECS) do
+        for _, spec in ipairs(specs) do
+            local rows = BS:BuildPreset(class, spec.key, 60, "max")
+            local food, buffs = false, 0
+            for _, r in ipairs(rows) do
+                if r.type == "food" then food = true end
+                if r.type == "buff" then buffs = buffs + 1 end
+            end
+            truthy(food, class .. " " .. spec.key .. " has no food")
+            truthy(buffs >= 1, class .. " " .. spec.key .. " has no elixir or scroll")
+        end
+    end
+end)
+
+test("rogue presets put poisons on both hands from level 20", function()
+    local rows = BS:BuildPreset("ROGUE", "dps", 60, "value")
+    local mh, oh
+    for _, r in ipairs(rows) do
+        if r.type == "mh" then mh = r end
+        if r.type == "oh" then oh = r end
+    end
+    truthy(mh and oh, "rogue needs a poison on each hand")
+    eq(mh.id, 8928, "Instant Poison VI on the main hand")
+    eq(oh.id, 20844, "Deadly Poison V on the off hand")
+    for _, r in ipairs(BS:BuildPreset("ROGUE", "dps", 10, "value")) do
+        truthy(r.type ~= "mh" and r.type ~= "oh", "no poisons before level 20")
+    end
+end)
+
+test("luxury adds the role's flask only from level 50", function()
+    local function hasFlask(level)
+        for _, r in ipairs(BS:BuildPreset("MAGE", "fire", level, "luxury")) do
+            if r.line == "Flask" then return r.id end
+        end
+    end
+    eq(hasFlask(49), nil)
+    eq(hasFlask(50), 13512, "Flask of Supreme Power for casters")
+end)
+
+test("paladin Ret gets Elixir of Holy Power at Max, not at Best value", function()
+    local function has(tier)
+        for _, r in ipairs(BS:BuildPreset("PALADIN", "ret", 60, tier)) do if r.id == 21546 then return true end end
+        return false
+    end
+    truthy(not has("value"), "not in Best value")
+    truthy(has("max"), "in Max")
+end)
+
+test("budget has food, weapon and exactly one stat line for a level 60 warrior", function()
+    local rows = BS:BuildPreset("WARRIOR", "arms", 60, "budget")
+    local buffs = 0
+    for _, r in ipairs(rows) do if r.type == "buff" then buffs = buffs + 1 end end
+    eq(buffs, 1)
+end)
+
+test("a stat already covered by another item's second stat is not bought twice", function()
+    -- Elixir of the Owl (int + crit) covers crit, so Elixir of the Whale (spi + crit) can't stack:
+    -- the spirit line falls back to Elixir of Greater Spirit (+18), not the weaker scroll
+    for _, r in ipairs(BS:BuildPreset("MAGE", "fire", 60, "luxury")) do
+        if r.line == "Spirit" then eq(r.id, 250347, "spirit line") end
+        truthy(r.id ~= 250348, "Whale must not stack with Owl")
+    end
+end)
+
+local function foodOf(class, spec, level, tier)
+    for _, r in ipairs(BS:BuildPreset(class, spec, level, tier)) do
+        if r.type == "food" then return r.id end
+    end
+end
+
+test("short buffs are never suggested (Elixir of Giant Growth lasts 2 min)", function()
+    for _, class in ipairs(BS.PRESET_CLASSES) do
+        for _, spec in ipairs(BS:PresetSpecs(class)) do
+            for level = 1, 60 do
+                for _, r in ipairs(BS:BuildPreset(class, spec.key, level, "luxury")) do
+                    truthy(r.id ~= 6662, class .. " " .. spec.key .. " " .. level)
+                end
+            end
+        end
+    end
+    -- the strength line at 16 is now Scroll of Strength (+5, 30 min)
+    for _, r in ipairs(BS:BuildPreset("DRUID", "bear", 16, "luxury")) do
+        if r.line == "Strength" then eq(r.id, 954, "strength line") end
+    end
+end)
+
+test("equal foods: the cheapest on the auction house wins", function()
+    -- without prices: the catalog's usual pick
+    eq(foodOf("DRUID", "bear", 16, "max"), 3665, "no prices")
+    -- Goblin Deviled Clams cheaper than the omelet and the other +5 Stamina foods
+    local prices = { [3665] = 300, [5527] = 110, [12214] = 500, [3666] = 400, [3729] = 900 }
+    Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) return prices[id] end } } }
+    eq(foodOf("DRUID", "bear", 16, "max"), 5527, "cheapest")
+    -- an item with a price beats one without
+    prices = { [12214] = 99999 }
+    eq(foodOf("DRUID", "bear", 16, "max"), 12214, "only priced one")
+    Auctionator = nil
+end)
+
+test("hide: 30 min by default, a custom time, and show brings it back", function()
+    BS:ShowBar()
+    BS:HideBar()
+    eq(BS:HiddenFor(), 1800, "default 30 min")
+    eq(BS:HiddenText(), "30 min")
+    BS:HideBar(10)
+    eq(BS:HiddenFor(), 600, "custom 10 min")
+    BS:ShowBar()
+    eq(BS:HiddenFor(), nil, "shown again")
+    BS:ToggleHidden()
+    truthy(BS:HiddenFor(), "toggle hides")
+    BS:ToggleHidden()
+    eq(BS:HiddenFor(), nil, "toggle shows")
+end)
+
+test("hide: the bar comes back by itself when the time is up", function()
+    BS:HideBar(1)
+    stub.clock = stub.clock + 30
+    eq(BS:HiddenText(), "30 sec")
+    stub.clock = stub.clock + 31
+    eq(BS:HiddenFor(), nil, "expired")
+    BS:ShowBar()
+end)
+
+test("hide: works in combat too (the bar updates after the fight)", function()
+    stub.combat = true
+    BS:HideBar(5)
+    eq(BS:HiddenFor(), 300)
+    BS:ShowBar()
+    eq(BS:HiddenFor(), nil)
+    stub.combat = false
+end)
+
+test("/bsent hide rejects bad times", function()
+    SlashCmdList.BUFFSENTINEL("hide abc")
+    eq(BS:HiddenFor(), nil, "abc")
+    SlashCmdList.BUFFSENTINEL("hide 0")
+    eq(BS:HiddenFor(), nil, "zero")
+    SlashCmdList.BUFFSENTINEL("hide 15")
+    eq(BS:HiddenFor(), 900, "15 min")
+    SlashCmdList.BUFFSENTINEL("show")
+    eq(BS:HiddenFor(), nil, "show")
+end)
+
+test("upgrades: a stronger item of the same kind for your level", function()
+    -- Scroll of Stamina (+4) -> Scroll of Stamina II (+8) at 20, not before
+    eq(BS:UpgradeFor(1180, 19), nil, "nothing at 19")
+    local id, effect, req = BS:UpgradeFor(1180, 20)
+    eq(id, 1711, "scroll II at 20")
+    eq(effect, "+8 Stamina")
+    eq(req, 20)
+    -- best of the kind, not the next step: Minor Agility (+4) at 40 -> Greater Agility (+25)
+    eq(BS:UpgradeFor(2457, 40), 9187, "greater agility")
+    -- elixirs stay elixirs, scrolls stay scrolls: Scroll of Agility (+5) at 18 -> nothing
+    eq(BS:UpgradeFor(3012, 18), nil, "no elixir for a scroll")
+    -- equal foods are not upgrades; the next tier is
+    eq(BS:UpgradeFor(3665, 24), nil, "omelet at 24")
+    truthy(({ [6038] = 1, [12215] = 1, [250078] = 1 })[BS:UpgradeFor(3665, 25)], "a +10 Stamina food at 25")
+    -- a two-stat item needs both stats: nothing gives int and spirit both above 18
+    eq(BS:UpgradeFor(13447, 60), nil, "sages has no full upgrade")
+    -- stones keep their kind; flasks and unknown items never upgrade
+    eq(BS:UpgradeFor(3239, 15), 3241, "weightstone")
+    eq(BS:UpgradeFor(13510, 60), nil, "flask")
+    eq(BS:UpgradeFor(999999, 60), nil, "unknown item")
+end)
+
+test("ReplaceItem keeps type and stock settings, refuses duplicates", function()
+    resetList()
+    BS:Add(1180, "buff", true)
+    BS:Add(1711, "buff", true)
+    local e = BS:Entries()[1]
+    e.lowStock, e.restock = 2, 7
+    eq(BS:ReplaceItem(1, 1711), false, "already listed")
+    BS:Remove(2)
+    eq(BS:ReplaceItem(1, 1711), true)
+    eq(e.id, 1711)
+    eq(e.type, "buff")
+    eq(e.lowStock, 2)
+    eq(e.restock, 7)
+end)
+
+------------------------------------------------------------------------ result
+print(("\n%d passed, %d failed"):format(passed, failed))
+os.exit(failed == 0 and 0 or 1)

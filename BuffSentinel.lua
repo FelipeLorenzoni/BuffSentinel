@@ -73,6 +73,7 @@ function BS:LoadSaved()
     BuffSentinelDB = BuffSentinelDB or {}
     account = BuffSentinelDB
     account.buffsOf = account.buffsOf or {}       -- [itemID] = { [spellID] = name }
+    account.durationOf = account.durationOf or {} -- [itemID] = buff length in seconds, as seen on you
 
     BuffSentinelCharDB = BuffSentinelCharDB or {}
     char = BuffSentinelCharDB
@@ -88,6 +89,10 @@ function BS:LoadSaved()
     end
     char.scale = char.scale or 1
     char.anchor = char.anchor or { "CENTER", "CENTER", 0, 180 }
+    char.hideMinutes = char.hideMinutes or 30     -- how long "hide" hides the bar by default
+    -- char.hiddenUntil: time() when a hidden bar comes back (nil = shown)
+    if char.minimap == nil then char.minimap = true end
+    char.minimapAngle = char.minimapAngle or 210  -- degrees around the minimap
 end
 
 ------------------------------------------------------------------------ item info
@@ -338,6 +343,69 @@ function BS:ShoppingList()
         end
     end
     return list, notLoaded
+end
+
+------------------------------------------------------------------------ prices (read-only, from other addons)
+-- Estimates only: the last price Auctionator saw at the Auction House (or TSM's AuctionDB as a
+-- fallback). Nothing is fetched by BuffSentinel itself; an item nobody scanned has no price.
+function BS:PriceOf(itemId)
+    if type(Auctionator) == "table" and Auctionator.API and Auctionator.API.v1
+        and Auctionator.API.v1.GetAuctionPriceByItemID then
+        local ok, price = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, ADDON_NAME, itemId)
+        if ok and type(price) == "number" and price > 0 then return price, "Auctionator" end
+    end
+    if type(TSM_API) == "table" and TSM_API.GetCustomPriceValue then
+        for _, source in ipairs({ "dbminbuyout", "dbmarket" }) do
+            local ok, price = pcall(TSM_API.GetCustomPriceValue, source, "i:" .. itemId)
+            if ok and type(price) == "number" and price > 0 then return price, "TSM" end
+        end
+    end
+end
+
+-- How long one item keeps its buff, in minutes: what we saw on you, else a guess by item kind.
+-- Weapon oils hold 5 charges of 30 minutes, so one bottle counts as 150 minutes.
+local DURATION_BY_SUBCLASS = { [2] = 60, [3] = 120, [4] = 30, [5] = 15 }   -- elixir, flask, scroll, food
+
+function BS:DurationOf(itemId, entryType)
+    local seen = account.durationOf and account.durationOf[itemId]
+    if seen and seen > 0 then return seen / 60 end
+    local name = Item.Name(itemId)
+    if name:find("Oil$") then return 150 end
+    if entryType == "mh" or entryType == "oh" then return 30 end
+    local classID, subClassID = Item.ClassOf(itemId)
+    if classID == 0 and DURATION_BY_SUBCLASS[subClassID] then return DURATION_BY_SUBCLASS[subClassID] end
+    if entryType == "food" then return 15 end
+    return 60
+end
+
+-- copper per hour of keeping this item's buff up, or nil without a price
+function BS:CostPerHour(itemId, entryType)
+    local price = self:PriceOf(itemId)
+    if not price then return nil end
+    return price * 60 / self:DurationOf(itemId, entryType)
+end
+
+-- 1g 23s 45c, coloured, rounded to silver above a gold
+function BS:Money(copper)
+    if not copper then return "?" end
+    copper = math.floor(copper + 0.5)
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    if g > 0 then return ("%d|cffffd700g|r %d|cffc7c7cfs|r"):format(g, s) end
+    if s > 0 then return ("%d|cffc7c7cfs|r %d|cffeda55fc|r"):format(s, c) end
+    return ("%d|cffeda55fc|r"):format(c)
+end
+
+-- total copper per hour for the items of the list (class buffs cost nothing); second result:
+-- how many items had no price
+function BS:ListCostPerHour()
+    local total, unknown = 0, 0
+    for _, entry in ipairs(char.entries) do
+        if entry.type ~= "spell" then
+            local cost = self:CostPerHour(entry.id, entry.type)
+            if cost then total = total + cost else unknown = unknown + 1 end
+        end
+    end
+    return total, unknown
 end
 
 function BS:HasAuctionator()
@@ -639,6 +707,11 @@ function BS:Status(entry)
         local aura = auraFor(entry, snapshot)
         expires = aura and (aura.expires > 0 and aura.expires or math.huge) or false
         duration = aura and aura.duration
+        -- remember how long this item's own buff lasts (for the cost per hour)
+        if aura and entry.id and duration and duration > 0 and (entry.type == "buff" or entry.type == "food")
+            and directAura(entry, snapshot) == aura then
+            account.durationOf[entry.id] = duration
+        end
     end
     if not expires then return "missing" end
     local left = expires - GetTime()
@@ -884,6 +957,7 @@ function BS:Layout()
 
     frame:SetWidth(math.max(ICON_SIZE, #wanted * (ICON_SIZE + SPACING) - SPACING))
     frame:SetScale(char.scale)
+    frame:SetShown(testing() or not self:HiddenFor())
     dragBar:SetShown(not char.locked)
     self:UpdateDropZone()
     self:Redraw()
@@ -914,13 +988,17 @@ function BS:Has(itemId)
 end
 
 -- kind: optional (guessed from the item); quiet: no chat line (bulk adds)
+-- The same item may be on the list twice only as two different types (e.g. a stone for the
+-- main hand and the same stone for the off hand).
 function BS:Add(itemId, kind, quiet)
     if refusedInCombat() then return false end
-    if self:Has(itemId) then
-        if not quiet then chat(Item.Name(itemId) .. " is already on the list.") end
-        return false
-    end
     kind = kind or Item.GuessType(itemId)
+    for _, entry in ipairs(char.entries) do
+        if entry.id == itemId and (entry.type == kind or not (kind == "mh" or kind == "oh")) then
+            if not quiet then chat(Item.Name(itemId) .. " is already on the list.") end
+            return false
+        end
+    end
     table.insert(char.entries, { id = itemId, type = kind })
     lastCounts[itemId] = Item.Count(itemId)
     if not quiet then
@@ -958,9 +1036,13 @@ function BS:SetPreferredCast(i, name)
 end
 
 function BS:Move(i, delta)
-    local j = i + delta
+    self:Swap(i, i + delta)
+end
+
+-- swap two entries (the editor groups entries by kind, so "up" may jump over other kinds)
+function BS:Swap(i, j)
     local entries = char.entries
-    if not entries[i] or not entries[j] or refusedInCombat() then return end
+    if i == j or not entries[i] or not entries[j] or refusedInCombat() then return end
     entries[i], entries[j] = entries[j], entries[i]
     self:Layout()
 end
@@ -971,6 +1053,24 @@ function BS:SetType(i, kind)
     if entry.type == "spell" or kind == "spell" then return end   -- class buffs keep their type
     entry.type = kind
     self:Layout()
+end
+
+-- swap the item of entry i for another (an upgrade), keeping its place, type and stock settings
+function BS:ReplaceItem(i, newId)
+    local entry = char.entries[i]
+    if not entry or not entry.id or refusedInCombat() then return false end
+    for _, e in ipairs(char.entries) do
+        if e ~= entry and e.id == newId and e.type == entry.type then
+            chat(Item.Name(newId) .. " is already on the list.")
+            return false
+        end
+    end
+    local old = entry.id
+    entry.id = newId
+    lastCounts[newId] = Item.Count(newId)
+    chat(("replaced %s with %s."):format(Item.Name(old), Item.Name(newId)))
+    self:Layout()
+    return true
 end
 
 function BS:Clear()
@@ -984,6 +1084,56 @@ function BS:SetOption(key, value)
     if refusedInCombat() then return end
     char[key] = value
     self:Layout()
+end
+
+------------------------------------------------------------------------ hiding the bar
+-- "I know, not now": hide the bar for a while (char.hideMinutes unless told otherwise). It comes
+-- back by itself when the time is up, with /bsent show, from the minimap button, or when you press
+-- the "Use next missing buff" key. While hidden, the automatic alert panel stays quiet too.
+-- The bar holds secure buttons, so it is only shown or hidden out of combat: Layout does it, and
+-- runs again when combat ends.
+
+-- seconds until a hidden bar comes back; nil when the bar is shown
+function BS:HiddenFor()
+    local untilAt = char.hiddenUntil
+    if not untilAt then return nil end
+    local left = untilAt - time()
+    if left <= 0 then return nil end
+    return left
+end
+
+local function hiddenChanged()
+    BS:Layout()                                   -- skipped in combat; PLAYER_REGEN_ENABLED redoes it
+    if combatLocked() then
+        chat("the bar will update when combat ends.")
+        if BS.onChange then BS.onChange() end
+    end
+    if BS.UpdateMinimapButton then BS:UpdateMinimapButton() end
+end
+
+function BS:HideBar(minutes)
+    minutes = tonumber(minutes) or char.hideMinutes
+    if minutes <= 0 then return self:ShowBar() end
+    char.hiddenUntil = time() + math.floor(minutes * 60 + 0.5)
+    hiddenChanged()
+end
+
+function BS:ShowBar()
+    if not char.hiddenUntil then return end
+    char.hiddenUntil = nil
+    hiddenChanged()
+end
+
+function BS:ToggleHidden()
+    if self:HiddenFor() then self:ShowBar() else self:HideBar() end
+end
+
+-- "12 min" / "45 sec": how long a hidden bar stays hidden
+function BS:HiddenText()
+    local left = self:HiddenFor()
+    if not left then return nil end
+    if left >= 60 then return math.ceil(left / 60) .. " min" end
+    return left .. " sec"
 end
 
 -- The "+" sits on the bar, which holds secure buttons, so the game forbids showing or hiding it
@@ -1072,6 +1222,8 @@ function BS:UpdateNextButton(wanted)
         nextButton:SetAlpha(0)
         nextButton:EnableMouse(false)
         nextButton:RegisterForClicks("AnyUp", "AnyDown")
+        -- pressing the key means "I want my buffs now": a hidden bar comes back
+        nextButton:HookScript("OnClick", function() BS:ShowBar() end)
     end
     local macro
     for _, i in ipairs(testing() and {} or wanted) do      -- never use real items for test samples
@@ -1084,6 +1236,96 @@ function BS:UpdateNextButton(wanted)
     end
     nextButton:SetAttribute("type", macro and "macro" or nil)
     nextButton:SetAttribute("macrotext", macro)
+end
+
+------------------------------------------------------------------------ minimap button
+-- Left-click: hide the bar for the usual time, or show it again. Right-click: open the editor.
+-- Drag: slide it around the minimap edge (the spot is saved per character).
+-- Greyed out while the bar is hidden.
+local minimapButton
+
+local function minimapTooltip(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("BuffSentinel")
+    local hidden = BS:HiddenText()
+    if hidden then
+        GameTooltip:AddLine("Bar hidden: back in " .. hidden, 1, 0.6, 0.1)
+        GameTooltip:AddLine("Left-click: show the bar now", 1, 1, 1)
+    else
+        GameTooltip:AddLine(("Left-click: hide the bar for %s min"):format(char.hideMinutes), 1, 1, 1)
+    end
+    GameTooltip:AddLine("Right-click: open the editor", 1, 1, 1)
+    GameTooltip:AddLine("Drag: move this button", 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+end
+
+local function placeMinimapButton()
+    local angle = math.rad(char.minimapAngle)
+    local radius = Minimap:GetWidth() / 2 + 6
+    minimapButton:ClearAllPoints()
+    minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+local function followCursor()
+    local mx, my = Minimap:GetCenter()
+    local scale = Minimap:GetEffectiveScale()
+    local cx, cy = GetCursorPosition()
+    char.minimapAngle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
+    placeMinimapButton()
+end
+
+local function createMinimapButton()
+    local b = CreateFrame("Button", "BuffSentinelMinimapButton", Minimap)
+    b:SetSize(31, 31)
+    b:SetFrameStrata("MEDIUM")
+    b:SetFrameLevel(8)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:RegisterForDrag("LeftButton")
+    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(22, 22)
+    bg:SetPoint("CENTER")
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetTexture("Interface\\AddOns\\BuffSentinel\\logo")
+    b.icon:SetSize(20, 20)
+    b.icon:SetPoint("CENTER")
+    local ring = b:CreateTexture(nil, "OVERLAY")
+    ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    ring:SetSize(53, 53)
+    ring:SetPoint("TOPLEFT")
+
+    b:SetScript("OnClick", function(self, mouseButton)
+        if mouseButton == "RightButton" then
+            if BS.ToggleEditor then BS:ToggleEditor() end
+        else
+            BS:ToggleHidden()
+        end
+        if GameTooltip:IsOwned(self) then minimapTooltip(self) end
+    end)
+    b:SetScript("OnDragStart", function(self) self:SetScript("OnUpdate", followCursor) end)
+    b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    b:SetScript("OnEnter", minimapTooltip)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    return b
+end
+
+function BS:UpdateMinimapButton()
+    if not char.minimap or not Minimap then
+        if minimapButton then minimapButton:Hide() end
+        return
+    end
+    minimapButton = minimapButton or createMinimapButton()
+    placeMinimapButton()
+    minimapButton.icon:SetDesaturated(self:HiddenFor() ~= nil)
+    minimapButton:Show()
+end
+
+function BS:SetMinimapButton(on)
+    char.minimap = on and true or false
+    self:UpdateMinimapButton()
+    if self.onChange then self.onChange() end
 end
 
 ------------------------------------------------------------------------ alert banner
@@ -1318,9 +1560,9 @@ function commands.missing()
             if status ~= "ok" then
                 count = count + 1
                 local what = status == "low" and ("expiring in " .. shortTime(left)) or "missing"
-                local count = BS:EntryCount(entry)
+                local inBags = BS:EntryCount(entry)
                 chat(("|cffff6060%s|r - %s%s"):format(BS:EntryName(entry), what,
-                    count and (" (in bags: " .. count .. ")") or ""))
+                    inBags and (" (in bags: " .. inBags .. ")") or ""))
             end
         end
     end
@@ -1389,6 +1631,29 @@ function commands.test()
     BS:StartTest(10)
 end
 
+function commands.hide(arg)
+    local minutes = char.hideMinutes
+    if arg ~= "" then minutes = tonumber(arg) end
+    if not minutes or minutes <= 0 or minutes > 1440 then
+        chat("usage: /bsent hide [minutes]  (default " .. char.hideMinutes .. ")")
+        return
+    end
+    BS:HideBar(minutes)
+    chat(("bar hidden for %s. /bsent show (or your \"Use next missing buff\" key) brings it back.")
+        :format(BS:HiddenText() or (minutes .. " min")))
+end
+
+function commands.show()
+    if not BS:HiddenFor() then chat("the bar is not hidden.") return end
+    BS:ShowBar()
+    chat("bar shown.")
+end
+
+function commands.minimap()
+    BS:SetMinimapButton(not char.minimap)
+    chat(char.minimap and "minimap button shown." or "minimap button hidden. /bsent minimap brings it back.")
+end
+
 function commands.check()
     BS:RunCheck(true)          -- the player is looking at the panel already; no chat lines
 end
@@ -1407,6 +1672,8 @@ function commands.help()
     chat("  /bsent remove <n>  |  /bsent type <n> buff|food|weapon|weapon2")
     chat("  /bsent warn <min> - show a buff again before it runs out, 0.5 = 30s (now: " .. char.warnMinutes .. " min)")
     chat("  /bsent notinbags glow|dim|hide - missing items you don't carry (now: " .. char.notInBags .. ")")
+    chat("  /bsent hide [min] - hide the bar for a while (default " .. char.hideMinutes .. " min)  |  /bsent show")
+    chat("  /bsent minimap - show or hide the minimap button")
     chat("  /bsent test - show sample warnings for 10 seconds  |  /bsent check - show the alert now")
     chat("  Key Bindings > BuffSentinel > \"Use next missing buff\": one key to rebuff yourself")
     chat("  /bsent scale <0.5-2>  |  /bsent clear")
@@ -1435,6 +1702,7 @@ function handlers.PLAYER_LOGIN()
     BS:CreateFrames()
     BS:RefreshCounts()
     BS:Layout()
+    BS:UpdateMinimapButton()
     if #char.entries == 0 then
         chat("your list is empty: type /bsent to pick consumables from your bags and class buffs.")
     end
@@ -1466,6 +1734,7 @@ local lastAlertAt = -100
 local function alertSoon(moment, delay)
     if not char.alertOn[moment] then return end
     C_Timer.After(delay or 0, function()
+        if BS:HiddenFor() then return end                   -- the player asked for quiet
         if GetTime() - lastAlertAt < 5 then return end     -- two triggers at once: one banner
         lastAlertAt = GetTime()
         BS:RunCheck()
@@ -1501,8 +1770,22 @@ end
 handlers.PLAYER_ALIVE   = backToLife
 handlers.PLAYER_UNGHOST = backToLife
 handlers.PLAYER_EQUIPMENT_CHANGED = relayout
-handlers.GET_ITEM_INFO_RECEIVED   = relayout
 handlers.SPELLS_CHANGED           = relayout     -- new spell or rank learned
+
+-- Item names and icons arrive from the server a moment after they're first asked for
+-- (ITEM_DATA_LOAD_RESULT for C_Item requests, GET_ITEM_INFO_RECEIVED for older ones). Many can
+-- arrive at once, so one refresh is done shortly after the last of a burst.
+local itemDataPending = false
+local function itemDataArrived()
+    if itemDataPending then return end
+    itemDataPending = true
+    C_Timer.After(0.3, function()
+        itemDataPending = false
+        relayout()
+    end)
+end
+handlers.GET_ITEM_INFO_RECEIVED = itemDataArrived
+handlers.ITEM_DATA_LOAD_RESULT  = itemDataArrived
 
 events:SetScript("OnEvent", function(_, event, ...)
     handlers[event](...)
@@ -1512,7 +1795,11 @@ events:SetScript("OnUpdate", function(_, elapsed)
     sinceTick = sinceTick + elapsed
     if sinceTick < TICK or not frame then return end
     sinceTick = 0
-    if not combatLocked() and table.concat(BS:Wanted(), ",") ~= visibleKey then
+    if char.hiddenUntil and not BS:HiddenFor() and not combatLocked() then
+        char.hiddenUntil = nil                              -- hide time is up: the bar comes back
+        BS:Layout()
+        BS:UpdateMinimapButton()
+    elseif not combatLocked() and table.concat(BS:Wanted(), ",") ~= visibleKey then
         BS:Layout()
     else
         BS:Redraw()
@@ -1523,6 +1810,6 @@ for event in pairs(handlers) do
     if event == "UNIT_AURA" or event == "UNIT_INVENTORY_CHANGED" then
         events:RegisterUnitEvent(event, "player")
     else
-        events:RegisterEvent(event)
+        pcall(events.RegisterEvent, events, event)   -- an event this client lacks is skipped
     end
 end
