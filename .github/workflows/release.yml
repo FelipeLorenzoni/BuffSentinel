@@ -1,0 +1,42 @@
+# Package the addon and upload it to CurseForge and GitHub Releases.
+# Runs when a version tag (v1.2.3) is pushed. Can also be run by hand from the
+# Actions tab for an existing tag, e.g. one pushed before this workflow existed.
+# Needs the repository secret CF_API_KEY (a CurseForge API token).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (e.g. v0.10.0)"
+        required: true
+
+permissions:
+  contents: write # create the GitHub Release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0 # the packager reads tags and history
+
+      - name: Run tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          lua5.1 tests/run.lua | tee "$RUNNER_TEMP/tests.txt"
+          grep -q " 0 failed" "$RUNNER_TEMP/tests.txt"
+
+      # v2.7.0 maps "## Interface: 16001" to the WoW Forever game version on CurseForge
+      - uses: BigWigsMods/packager@v2.7.0
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CF_API_TOKEN: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}

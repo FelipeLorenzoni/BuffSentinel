@@ -1,0 +1,11 @@
+# BigWigs packager config: what goes into the release zip
+package-as: BuffSentinel
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - tests
+  - .luacheckrc
+  - "*.stackdump"
