@@ -48,7 +48,7 @@ Tip: Shift+drag an icon to move the bar. Minimap button: left-click hides/shows 
 
 ## Notes
 
-- WoW Forever hides buff details during combat. The bar keeps the last known state (timers keep counting) and rearranges itself when combat ends.
+- WoW Forever hides buff details during combat. The bar keeps the last known state (timers keep counting) and rearranges itself when combat ends. A consumable you use in combat counts as up right away and its icon disappears.
 - Settings and the list are saved per character.
 
 ## License

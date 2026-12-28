@@ -420,6 +420,166 @@ test("loading drops wrong learned buffs and their durations, keeps the right one
     eq(BuffSentinelDB.durationOf[999], nil)
 end)
 
+------------------------------------------------------------------------ buffs from others
+local DEFENSE = 3389     -- Elixir of Lesser Defense: casts "Armor" (3220)
+local function othersAura(name, spellId, secsLeft)
+    local a = aura(name, spellId, secsLeft)
+    a.sourceUnit = nil                                              -- how Forever shows others' buffs
+    return a
+end
+local function addDefense()
+    stub.items[DEFENSE] = { name = "Elixir of Lesser Defense", classID = 0, subClassID = 2,
+                            spell = "Armor", spellId = 3220 }
+    stub.bags[DEFENSE] = 5
+    BS:Add(DEFENSE, "buff", true)
+    return BS:Entries()[#BS:Entries()]
+end
+
+test("the item's own buff wins over a buff learned by mistake", function()
+    resetList()
+    local entry = addDefense()
+    BuffSentinelDB.buffsOf[DEFENSE] = { [1460] = "Arcane Intellect" }   -- what the game had learned
+    stub.auras = { aura("Armor", 3220, 3500), othersAura("Arcane Intellect", 1460, 60) }
+    BS:RefreshAuras()
+    local status, left = BS:Status(entry)
+    eq(status, "ok", "Armor is up")
+    eq(left, 3500, "with Armor's timer, not the expiring Arcane Intellect's")
+    BuffSentinelDB.buffsOf[DEFENSE] = nil
+    stub.auras = {}
+    BS:RefreshAuras()
+end)
+
+test("a buff from another player landing after you use an item is not learned", function()
+    resetList()
+    addDefense()
+    stub.items[SCROLL] = { name = "Scroll of Spirit", classID = 0, subClassID = 4, spell = "Spirit" }
+    stub.bags[SCROLL] = 3
+    BS:Add(SCROLL, "buff", true)
+    wipe(BuffSentinelDB.buffsOf)
+    stub.auras = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    stub.bags[DEFENSE], stub.bags[SCROLL] = 4, 2                     -- drank one, read one
+    BS:RefreshCounts()
+    stub.time = stub.time + 5
+    stub.auras = { aura("Armor", 3220, 3600), aura("Spirit", 8113, 1800),
+                   othersAura("Arcane Intellect", 1460, 1800),       -- no source: someone else's
+                   aura("Some Long Buff", 99999, 3600) }             -- yours, but the items are explained
+    BS:RefreshAuras()
+    eq(BuffSentinelDB.buffsOf[DEFENSE], nil, "nothing learned for the elixir")
+    eq(BuffSentinelDB.buffsOf[SCROLL], nil, "nothing learned for the scroll")
+    stub.auras = {}
+    BS:RefreshAuras()
+end)
+
+test("an item whose buff has another name still learns it", function()
+    resetList()
+    local ODD = 777
+    stub.items[ODD] = { name = "Odd Elixir", classID = 0, subClassID = 2, spell = "Odd Brew", spellId = 1 }
+    stub.bags[ODD] = 2
+    BS:Add(ODD, "buff", true)
+    stub.auras = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    stub.bags[ODD] = 1
+    BS:RefreshCounts()
+    stub.time = stub.time + 2
+    stub.auras = { aura("Odd Power", 4242, 3600) }
+    BS:RefreshAuras()
+    eq(BuffSentinelDB.buffsOf[ODD] and BuffSentinelDB.buffsOf[ODD][4242], "Odd Power")
+    eq(BS:Status(BS:Entries()[1]), "ok")
+    BuffSentinelDB.buffsOf[ODD], BuffSentinelDB.durationOf[ODD] = nil, nil
+    stub.auras = {}
+    BS:RefreshAuras()
+end)
+
+test("buffs learned under the old rules are dropped once, with their durations", function()
+    resetList()
+    BuffSentinelDB.learnRules = nil                                 -- saved by 0.10.1 or older
+    wipe(BuffSentinelDB.buffsOf)
+    BuffSentinelDB.buffsOf[DEFENSE] = { [1460] = "Arcane Intellect" }
+    BuffSentinelDB.durationOf[DEFENSE], BuffSentinelDB.durationOf[SCROLL] = 1800, 7200
+    BS:LoadSaved()
+    eq(next(BuffSentinelDB.buffsOf), nil, "all learned buffs dropped")
+    eq(BuffSentinelDB.durationOf[DEFENSE], nil, "duration seen with a learned buff dropped")
+    eq(BuffSentinelDB.durationOf[SCROLL], 7200, "other durations kept")
+    BuffSentinelDB.buffsOf[DEFENSE] = { [3220] = "Armor" }
+    BS:LoadSaved()
+    eq(BuffSentinelDB.buffsOf[DEFENSE][3220], "Armor", "only once: later loads keep what is learned")
+    BuffSentinelDB.buffsOf[DEFENSE], BuffSentinelDB.durationOf[SCROLL] = nil, nil
+end)
+
+------------------------------------------------------------------------ using an item in combat
+test("a scroll read in combat counts as up until combat ends, then the real buffs decide", function()
+    resetList()
+    stub.items[SCROLL] = { name = "Scroll of Spirit", classID = 0, subClassID = 4, spell = "Spirit" }
+    stub.bags[SCROLL] = 3
+    BS:Add(SCROLL, "buff", true)
+    BuffSentinelDB.durationOf[SCROLL] = 1800
+    stub.auras = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    local entry = BS:Entries()[1]
+    eq(BS:Status(entry), "missing")
+
+    stub.combat, stub.aurasHidden = true, true
+    BS:RefreshAuras()
+    eq(BS:Status(entry), "missing", "still missing before reading it")
+    stub.bags[SCROLL] = 2                                           -- read one in combat
+    BS:RefreshCounts()
+    local status, left = BS:Status(entry)
+    eq(status, "ok", "up right after using it")
+    eq(left, 1800, "with the duration seen last time")
+
+    stub.combat, stub.aurasHidden = false, false                    -- combat over, buff really up
+    stub.auras = { aura("Spirit", 8113, 1700) }
+    BS:RefreshAuras()
+    eq(BS:Status(entry), "ok", "the real buff")
+    stub.auras = {}                                                 -- and once it is gone...
+    BS:RefreshAuras()
+    eq(BS:Status(entry), "missing", "...the combat guess is not kept")
+    BuffSentinelDB.durationOf[SCROLL] = nil
+    BuffSentinelDB.buffsOf[SCROLL] = nil
+end)
+
+test("an item never seen before, used in combat, is up with no timer", function()
+    resetList()
+    stub.bags[SCROLL] = 3
+    BS:Add(SCROLL, "buff", true)
+    BuffSentinelDB.durationOf[SCROLL] = nil
+    stub.auras = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    stub.combat, stub.aurasHidden = true, true
+    BS:RefreshAuras()
+    stub.bags[SCROLL] = 2
+    BS:RefreshCounts()
+    local status, left = BS:Status(BS:Entries()[1])
+    eq(status, "ok")
+    eq(left, nil, "no timer")
+    stub.combat, stub.aurasHidden = false, false
+    BS:RefreshAuras()
+    BuffSentinelDB.buffsOf[SCROLL] = nil
+end)
+
+test("a buff removed in combat shows missing soon after combat, even if buffs were still hidden then", function()
+    resetList()
+    local entry = addDefense()
+    stub.auras = { aura("Armor", 3220, 3600) }
+    BS:RefreshAuras()
+    eq(BS:Status(entry), "ok")
+
+    stub.combat, stub.aurasHidden = true, true
+    BS:RefreshAuras()
+    stub.auras = {}                                                 -- right-clicked it off in combat
+    stub.combat = false
+    stub.fire("PLAYER_REGEN_ENABLED")                               -- buffs still hidden at this moment
+    eq(BS:Status(entry), "ok", "nothing readable yet: last known state")
+    stub.aurasHidden = false                                        -- readable again, no UNIT_AURA comes
+    stub.tick(1)
+    eq(BS:Status(entry), "missing", "the next tick reads the buffs again")
+end)
+
 ------------------------------------------------------------------------ result
 print(("\n%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

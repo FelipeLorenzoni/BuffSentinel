@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: a consumable used in combat (a scroll, an elixir) stayed "missing" until combat ended, because WoW Forever hides buffs in combat. Now, when a tracked item leaves your bags in combat, it counts as up right away and its icon disappears (the empty spot closes when combat ends). Each icon can be clicked once per fight, so a second click no longer uses (and wastes) another one. Once combat ends the real buffs take over.
+- Fixed: a buff that ended or was removed in combat could stay "up" well after combat. If the game still hid the buffs at the moment combat ended, the old picture stayed until some buff changed. The buffs are now read again every half second until they can be read.
+- Fixed: an elixir could stay "missing" or "expiring" with its buff up (seen with Elixir of Lesser Defense). The addon had taken a buff another player cast on you right after you drank it (Arcane Intellect, Blessing of Might) for the elixir's buff, and followed that buff's timer. Now the item's own buff is always checked first, buffs with no known source or from the world (Camp Benefits, Might of Stormwind, Rallying Cry...) are never learned, and an item whose own buff showed up learns nothing. Buffs learned by older versions are forgotten once; items relearn them on next use if they really need to.
+
 ## 0.10.1 (beta)
 
 - Marked compatible with WoW Forever 1.60.2 as well as 1.60.1.

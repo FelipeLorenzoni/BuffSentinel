@@ -13,7 +13,8 @@ How a buff is recognised, for each entry:
   3. food: any "Well Fed" buff; weapon items: the temporary weapon enchant on that hand.
 
 Forever hides buff details during combat, so the last known state is kept (timers keep running)
-and the icons are only rearranged once combat ends (secure buttons can't move in combat).
+and the icons are only rearranged once combat ends (secure buttons can't move in combat). An item
+that leaves the bags in combat is taken as its buff being up until the buffs can be read again.
 ]]
 
 local ADDON_NAME, ns = ...
@@ -45,7 +46,14 @@ local NOT_A_RESULT = {
 local WELL_FED_PATTERNS = { "^Well Fed", "^Bem [Aa]limentad" }
 -- long buffs you get from the world, not from an item: never learned as an item's buff
 -- (Well-Rested shows up when you enter an inn or a city, often right after you ate)
-local NEVER_LEARNED = { ["Well-Rested"] = true, ["Well Rested"] = true }
+-- (world buffs land on you from other players' turn-ins or from camp, any time)
+local NEVER_LEARNED = {
+    ["Well-Rested"] = true, ["Well Rested"] = true, ["Camp Benefits"] = true,
+    ["Rallying Cry of the Dragonslayer"] = true, ["Might of Stormwind"] = true,
+    ["Warchief's Blessing"] = true, ["Spirit of Zandalar"] = true, ["Songflower Serenade"] = true,
+    ["Fengus' Ferocity"] = true, ["Mol'dar's Moxie"] = true, ["Slip'kik's Savvy"] = true,
+}
+local LEARN_RULES = 2        -- bumped when learning got stricter: buffs learned before are dropped
 local WEAPON_NAME_HINTS = { "Stone$", "Weightstone", "Oil$", "Poison", "Imbue", "Spellstone",
                             "Firestone", "^Pedra", "[OoÓó]leo", "Veneno" }
 
@@ -55,6 +63,7 @@ local snapshot = { byId = {}, byName = {}, keys = {}, hidden = true }
 local weaponExpiry = { mh = nil, oh = nil }   -- absolute expiry, false = none, nil = unknown
 local lastCounts = {}        -- [itemID] = count seen last time
 local consumedAt = {}        -- [itemID] = GetTime() when its count dropped
+local usedInCombat = {}      -- [itemID] = { expires, duration } for items used while buffs are hidden
 local pool = {}              -- icon buttons
 local visibleKey             -- which entries the current layout shows
 local frame, dragBar, dropZone
@@ -99,9 +108,16 @@ function BS:LoadSaved()
     self:ForgetWrongBuffs()
 end
 
--- Older versions could learn a wrong buff for an item: Well-Rested for any item, or any buff at
--- all for food (food is matched by Well Fed only). Drop those, and the duration learned with them.
+-- Older versions could learn a wrong buff for an item: Well-Rested for any item, any buff at all
+-- for food (food is matched by Well Fed only), or a buff another player cast on you right after
+-- you used the item (Arcane Intellect for an elixir). Drop those, and the duration seen with them.
+-- Buffs learned before LEARN_RULES are all dropped once: most of them were wrong.
 function BS:ForgetWrongBuffs()
+    if (account.learnRules or 1) < LEARN_RULES then
+        for itemId in pairs(account.buffsOf) do account.durationOf[itemId] = nil end
+        wipe(account.buffsOf)
+        account.learnRules = LEARN_RULES
+    end
     local food = {}
     for _, entry in ipairs(char.entries) do
         if entry.type == "food" and entry.id then food[entry.id] = true end
@@ -594,6 +610,13 @@ end
 
 local directAura                -- forward
 
+-- the aura of the spell an item casts when used (Elixir of Lesser Defense: "Armor"), if you have it
+local function ownSpellAura(itemId, auras)
+    local spellName, spellId = Item.UseSpell(itemId)
+    local hit = (spellId and auras.byId[spellId]) or (spellName and auras.byName[spellName])
+    if hit and not NOT_A_RESULT[hit.name] then return hit end
+end
+
 -- the aura that satisfies an entry: its own buff, or a stronger one that covers it
 local function auraFor(entry, auras)
     local own = directAura(entry, auras)
@@ -624,6 +647,9 @@ function directAura(entry, auras)
         end
         return nil
     end
+    -- the item's own spell first: a learned buff only helps when the buff differs from it
+    local own = ownSpellAura(entry.id, auras)
+    if own then return own end
     local known = account.buffsOf[entry.id]
     if known then
         for spellId, name in pairs(known) do
@@ -631,9 +657,6 @@ function directAura(entry, auras)
             if hit then return hit end
         end
     end
-    local spellName, spellId = Item.UseSpell(entry.id)
-    local hit = (spellId and auras.byId[spellId]) or (spellName and auras.byName[spellName])
-    if hit and not NOT_A_RESULT[hit.name] then return hit end
 end
 
 -- Pairing "an item left the bags" with "a new long buff appeared". The two events can come in
@@ -649,7 +672,7 @@ local function belongsToAnEntry(info)
     return false
 end
 
-local function pairItemsWithBuffs()
+local function pairItemsWithBuffs(auras)     -- auras: the buffs you have now
     local now = GetTime()
     for itemId, at in pairs(consumedAt) do
         if now - at > MATCH_WINDOW then consumedAt[itemId] = nil end
@@ -659,7 +682,9 @@ local function pairItemsWithBuffs()
         local pending = unclaimedBuffs[i]
         local bestId, bestTime
         for itemId, at in pairs(consumedAt) do
-            if math.abs(at - pending.at) <= MATCH_WINDOW and (not bestTime or at > bestTime) then
+            -- an item whose own spell is up is explained already: it has nothing to learn
+            if math.abs(at - pending.at) <= MATCH_WINDOW and (not bestTime or at > bestTime)
+                and not ownSpellAura(itemId, auras) then
                 bestId, bestTime = itemId, at
             end
         end
@@ -679,16 +704,17 @@ end
 local function rememberNewBuffs(previous, current)
     local now = GetTime()
     for key, info in pairs(current.keys) do
-        -- only buffs you gave yourself: a blessing from a paladin landing right after you used
-        -- a scroll must not be taken for the scroll's buff
-        if not previous.keys[key] and info.id and info.fromMe ~= false and not NOT_A_RESULT[info.name]
+        -- only buffs you surely gave yourself: a blessing from a paladin landing right after you
+        -- used a scroll must not be taken for the scroll's buff (and buffs from others often come
+        -- with no source at all, so an unknown source doesn't count as yours)
+        if not previous.keys[key] and info.id and info.fromMe == true and not NOT_A_RESULT[info.name]
             and not NEVER_LEARNED[info.name]
             and info.expires > 0 and info.expires - now >= MIN_BUFF_SECS
             and not belongsToAnEntry(info) then
             unclaimedBuffs[#unclaimedBuffs + 1] = { info = info, at = now }
         end
     end
-    pairItemsWithBuffs()
+    pairItemsWithBuffs(current)
 end
 
 function BS:RefreshAuras()
@@ -698,6 +724,7 @@ function BS:RefreshAuras()
         snapshot.hidden = true                -- keep the old picture during combat
         return
     end
+    wipe(usedInCombat)                        -- the real buffs are readable again: they decide
     if not snapshot.hidden or next(snapshot.keys) then
         rememberNewBuffs(snapshot, current)
     end
@@ -711,11 +738,20 @@ function BS:RefreshCounts()
         if entry.type == "buff" then          -- food is matched by Well Fed, it learns nothing
             local n = Item.Count(entry.id)
             local before = lastCounts[entry.id]
-            if before and n < before then consumedAt[entry.id] = now end
+            if before and n < before then
+                consumedAt[entry.id] = now
+                -- In combat the buff itself can't be read, so the item leaving the bags is taken as
+                -- the buff being up, for as long as it lasted last time (no timer if never seen).
+                if snapshot.hidden then
+                    local duration = account.durationOf[entry.id]
+                    usedInCombat[entry.id] = { expires = duration and now + duration or math.huge,
+                                               duration = duration }
+                end
+            end
             lastCounts[entry.id] = n
         end
     end
-    pairItemsWithBuffs()
+    pairItemsWithBuffs(snapshot)
 end
 
 ------------------------------------------------------------------------ status of an entry
@@ -729,6 +765,8 @@ function BS:Status(entry)
     if hand then
         expires = weaponExpiry[hand]
         if expires == nil then return "missing" end
+    elseif snapshot.hidden and entry.id and usedInCombat[entry.id] then
+        expires, duration = usedInCombat[entry.id].expires, usedInCombat[entry.id].duration
     else
         local aura = auraFor(entry, snapshot)
         expires = aura and (aura.expires > 0 and aura.expires or math.huge) or false
@@ -874,8 +912,24 @@ local function onIconClicked(self, mouseButton, isDown)
     end
 end
 
+-- One use per icon per fight. In combat the addon can't see the buff land, nor take the icon off
+-- the bar, so a second click would use (and waste) another one. Only secure code may change a
+-- button in combat, so this runs as a secure snippet before each click: the first plain click in
+-- combat goes through and marks the icon; later clicks are dropped. Layout clears the mark.
+-- (The button gets both the down and the up event; marking on the up one lets the use happen
+-- whichever of the two the game acts on.)
+local ONE_USE_IN_COMBAT = [[
+    if self:GetAttribute("bs-used") then return false end
+    if not down and PlayerInCombat() and not IsModifierKeyDown() then
+        self:SetAttribute("bs-used", true)
+    end
+]]
+local clickGuard
+
 local function newIcon(n)
     local btn = CreateFrame("Button", "BuffSentinelIcon" .. n, frame, "SecureActionButtonTemplate")
+    clickGuard = clickGuard or CreateFrame("Frame", nil, nil, "SecureHandlerBaseTemplate")
+    clickGuard:WrapScript(btn, "OnClick", ONE_USE_IN_COMBAT)
     btn:SetSize(ICON_SIZE, ICON_SIZE)
     btn:RegisterForClicks("AnyUp", "AnyDown")
     btn:RegisterForDrag("LeftButton")
@@ -887,10 +941,10 @@ local function newIcon(n)
     end)
     btn:SetScript("OnDragStop", function() BS:StopMovingBar() end)
 
-    local border = btn:CreateTexture(nil, "BACKGROUND")
-    border:SetPoint("TOPLEFT", -2, 2)
-    border:SetPoint("BOTTOMRIGHT", 2, -2)
-    border:SetColorTexture(0, 0, 0, 0.85)
+    btn.border = btn:CreateTexture(nil, "BACKGROUND")
+    btn.border:SetPoint("TOPLEFT", -2, 2)
+    btn.border:SetPoint("BOTTOMRIGHT", 2, -2)
+    btn.border:SetColorTexture(0, 0, 0, 0.85)
 
     btn.art = btn:CreateTexture(nil, "ARTWORK")
     btn.art:SetAllPoints()
@@ -925,6 +979,16 @@ local function drawIcon(btn)
     local entry = btn:IsShown() and char.entries[btn.entryIndex]
     if not entry then return end
     local status, left, count = BS:DisplayState(btn.entryIndex, entry)
+
+    -- Up now, but the icon can't leave the bar in combat (secure buttons can't be hidden then):
+    -- hide what it shows instead. Layout takes it off the bar once combat ends.
+    local gone = status == "ok" and char.locked and combatLocked()
+    for _, part in ipairs({ btn.border, btn.art, btn.stack, btn.timer }) do part:SetShown(not gone) end
+    if gone then
+        btn.pulse:Stop()
+        btn.halo:Hide()
+        return
+    end
 
     -- missing but none in your bags: no glow unless the player wants it ("Not in bags" option)
     local quiet = count == 0 and char.notInBags ~= "glow"
@@ -967,6 +1031,7 @@ function BS:Layout()
         local macro = useMacro(char.entries[entryIndex])
         btn:SetAttribute("type", macro and "macro" or nil)
         btn:SetAttribute("macrotext", macro)
+        btn:SetAttribute("bs-used", nil)              -- out of combat: clickable again
         btn:ClearAllPoints()
         btn:SetPoint("LEFT", frame, "LEFT", (slot - 1) * (ICON_SIZE + SPACING), 0)
         btn:Show()
@@ -1821,6 +1886,9 @@ events:SetScript("OnUpdate", function(_, elapsed)
     sinceTick = sinceTick + elapsed
     if sinceTick < TICK or not frame then return end
     sinceTick = 0
+    -- Combat is over but the buffs were still hidden when it ended (the game can lag behind), and
+    -- no UNIT_AURA may come for a long time: keep trying, or a buff that ended in combat stays "up".
+    if snapshot.hidden and not combatLocked() then BS:RefreshAuras() end
     if char.hiddenUntil and not BS:HiddenFor() and not combatLocked() then
         char.hiddenUntil = nil                              -- hide time is up: the bar comes back
         BS:Layout()

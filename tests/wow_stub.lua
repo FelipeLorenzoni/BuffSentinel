@@ -37,6 +37,15 @@ function CreateFrame(_, name)
     return f
 end
 
+-- run one OnUpdate on the event frames (the addon's timer tick)
+function stub.tick(elapsed)
+    for _, f in ipairs(stub.frames) do
+        if rawget(f, "_events") and f._scripts and f._scripts.OnUpdate then
+            f._scripts.OnUpdate(f, elapsed)
+        end
+    end
+end
+
 -- fire an event on every frame that registered it
 function stub.fire(event, ...)
     for _, f in ipairs(stub.frames) do
@@ -109,7 +118,10 @@ C_Spell = {
     end,
 }
 C_UnitAuras = {
-    GetAuraDataByIndex = function(_, index) return stub.auras[index] end,
+    GetAuraDataByIndex = function(_, index)
+        if stub.aurasHidden then error("hidden in combat") end   -- how Forever answers in combat
+        return stub.auras[index]
+    end,
 }
 C_Container = {
     GetContainerNumSlots = function() return 0 end,
