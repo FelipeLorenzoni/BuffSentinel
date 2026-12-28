@@ -357,6 +357,69 @@ test("ReplaceItem keeps type and stock settings, refuses duplicates", function()
     eq(e.restock, 7)
 end)
 
+------------------------------------------------------------------------ food and learned buffs
+local function aura(name, spellId, secsLeft)
+    return { name = name, spellId = spellId, expirationTime = stub.time + secsLeft, duration = secsLeft,
+             sourceUnit = "player", auraInstanceID = spellId }
+end
+local CLAMS, SCROLL = 5527, 3012
+
+test("food counts as up only with Well Fed, not with a buff learned by mistake", function()
+    resetList()
+    stub.items[CLAMS] = { name = "Goblin Deviled Clams", classID = 0, subClassID = 5, spell = "Food" }
+    stub.bags[CLAMS] = 5
+    BS:Add(CLAMS, "food", true)
+    BuffSentinelDB.buffsOf[CLAMS] = { [429959] = "Well-Rested" }   -- what 0.10.0 learned in game
+    stub.auras = { aura("Well-Rested", 429959, 7200) }
+    BS:RefreshAuras()
+    eq(BS:Status(BS:Entries()[1]), "missing", "Well-Rested is not Well Fed")
+    stub.auras = { aura("Well-Rested", 429959, 7200), aura("Well Fed", 5007, 900) }
+    BS:RefreshAuras()
+    eq(BS:Status(BS:Entries()[1]), "ok", "Well Fed")
+    BuffSentinelDB.buffsOf[CLAMS] = nil
+    stub.auras = {}
+    BS:RefreshAuras()
+end)
+
+test("eating, then getting Well-Rested in an inn, learns nothing", function()
+    resetList()
+    stub.bags[CLAMS], stub.bags[SCROLL] = 5, 3
+    stub.items[SCROLL] = { name = "Scroll of Spirit", classID = 0, subClassID = 4, spell = "Spirit" }
+    BS:Add(CLAMS, "food", true)
+    BS:Add(SCROLL, "buff", true)
+    stub.auras = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    stub.bags[CLAMS], stub.bags[SCROLL] = 4, 2                      -- ate one, read one
+    BS:RefreshCounts()
+    stub.time = stub.time + 10
+    stub.auras = { aura("Well-Rested", 429959, 7200) }
+    BS:RefreshAuras()
+    eq(BuffSentinelDB.buffsOf[CLAMS], nil, "nothing learned for the food")
+    eq(BuffSentinelDB.buffsOf[SCROLL], nil, "Well-Rested not learned for the scroll either")
+    stub.auras = {}
+    BS:RefreshAuras()
+end)
+
+test("loading drops wrong learned buffs and their durations, keeps the right ones", function()
+    resetList()
+    BS:Add(CLAMS, "food", true)
+    BS:Add(SCROLL, "buff", true)
+    BuffSentinelDB.buffsOf[CLAMS] = { [429959] = "Well-Rested" }
+    BuffSentinelDB.buffsOf[SCROLL] = { [8113] = "Spirit" }
+    BuffSentinelDB.buffsOf[999] = { [429959] = "Well-Rested", [1] = "Other" }
+    BuffSentinelDB.durationOf[CLAMS], BuffSentinelDB.durationOf[SCROLL] = 7200, 1800
+    BuffSentinelDB.durationOf[999] = 7200
+    BS:LoadSaved()
+    eq(BuffSentinelDB.buffsOf[CLAMS], nil, "food forgets learned buffs")
+    eq(BuffSentinelDB.durationOf[CLAMS], nil, "and the wrong duration")
+    eq(BuffSentinelDB.buffsOf[SCROLL][8113], "Spirit", "scroll keeps its buff")
+    eq(BuffSentinelDB.durationOf[SCROLL], 1800, "and its duration")
+    eq(BuffSentinelDB.buffsOf[999][429959], nil, "Well-Rested dropped from any item")
+    eq(BuffSentinelDB.buffsOf[999][1], "Other", "other learned buffs kept")
+    eq(BuffSentinelDB.durationOf[999], nil)
+end)
+
 ------------------------------------------------------------------------ result
 print(("\n%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

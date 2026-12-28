@@ -43,6 +43,9 @@ local NOT_A_RESULT = {
     ["Comida"] = true, ["Bebida"] = true, ["Comida e Bebida"] = true,
 }
 local WELL_FED_PATTERNS = { "^Well Fed", "^Bem [Aa]limentad" }
+-- long buffs you get from the world, not from an item: never learned as an item's buff
+-- (Well-Rested shows up when you enter an inn or a city, often right after you ate)
+local NEVER_LEARNED = { ["Well-Rested"] = true, ["Well Rested"] = true }
 local WEAPON_NAME_HINTS = { "Stone$", "Weightstone", "Oil$", "Poison", "Imbue", "Spellstone",
                             "Firestone", "^Pedra", "[OoÓó]leo", "Veneno" }
 
@@ -93,6 +96,27 @@ function BS:LoadSaved()
     -- char.hiddenUntil: time() when a hidden bar comes back (nil = shown)
     if char.minimap == nil then char.minimap = true end
     char.minimapAngle = char.minimapAngle or 210  -- degrees around the minimap
+    self:ForgetWrongBuffs()
+end
+
+-- Older versions could learn a wrong buff for an item: Well-Rested for any item, or any buff at
+-- all for food (food is matched by Well Fed only). Drop those, and the duration learned with them.
+function BS:ForgetWrongBuffs()
+    local food = {}
+    for _, entry in ipairs(char.entries) do
+        if entry.type == "food" and entry.id then food[entry.id] = true end
+    end
+    for itemId, buffs in pairs(account.buffsOf) do
+        local dropped = false
+        for spellId, name in pairs(buffs) do
+            if food[itemId] or NEVER_LEARNED[name] then
+                buffs[spellId] = nil
+                dropped = true
+            end
+        end
+        if dropped then account.durationOf[itemId] = nil end
+        if next(buffs) == nil then account.buffsOf[itemId] = nil end
+    end
 end
 
 ------------------------------------------------------------------------ item info
@@ -591,13 +615,7 @@ function directAura(entry, auras)
         end
         return nil
     end
-    local known = account.buffsOf[entry.id]
-    if known then
-        for spellId, name in pairs(known) do
-            local hit = auras.byId[spellId] or (type(name) == "string" and auras.byName[name])
-            if hit then return hit end
-        end
-    end
+    -- food: any Well Fed, and nothing else (a learned buff must not stand in for it)
     if entry.type == "food" then
         for name, info in pairs(auras.byName) do
             for _, pattern in ipairs(WELL_FED_PATTERNS) do
@@ -605,6 +623,13 @@ function directAura(entry, auras)
             end
         end
         return nil
+    end
+    local known = account.buffsOf[entry.id]
+    if known then
+        for spellId, name in pairs(known) do
+            local hit = auras.byId[spellId] or (type(name) == "string" and auras.byName[name])
+            if hit then return hit end
+        end
     end
     local spellName, spellId = Item.UseSpell(entry.id)
     local hit = (spellId and auras.byId[spellId]) or (spellName and auras.byName[spellName])
@@ -657,6 +682,7 @@ local function rememberNewBuffs(previous, current)
         -- only buffs you gave yourself: a blessing from a paladin landing right after you used
         -- a scroll must not be taken for the scroll's buff
         if not previous.keys[key] and info.id and info.fromMe ~= false and not NOT_A_RESULT[info.name]
+            and not NEVER_LEARNED[info.name]
             and info.expires > 0 and info.expires - now >= MIN_BUFF_SECS
             and not belongsToAnEntry(info) then
             unclaimedBuffs[#unclaimedBuffs + 1] = { info = info, at = now }
@@ -682,7 +708,7 @@ end
 function BS:RefreshCounts()
     local now = GetTime()
     for _, entry in ipairs(char.entries) do
-        if entry.type == "buff" or entry.type == "food" then
+        if entry.type == "buff" then          -- food is matched by Well Fed, it learns nothing
             local n = Item.Count(entry.id)
             local before = lastCounts[entry.id]
             if before and n < before then consumedAt[entry.id] = now end

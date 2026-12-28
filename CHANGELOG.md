@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: food could stay hidden without Well Fed. Getting Well-Rested (entering an inn or a city) soon after eating made the addon take Well-Rested for the food's buff. Food now counts as up only with Well Fed, Well-Rested is never learned as an item's buff, and buffs learned that way are forgotten on login.
+
 ## 0.10.0 (beta)
 
 - Presets tab in the editor: a ready-made consumable list for a class, spec (role) and level 1-60, at four tiers (Budget, Best value, Max, Luxury). Items are added by ID, so it works with empty bags; the editor opens on it when the list and the bags are empty. When several items give the same buff (e.g. the +5 Stamina foods), the preset picks the cheapest on the Auction House. Buffs shorter than 15 minutes are never suggested.
