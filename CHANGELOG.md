@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.2
 
 - Fixed: a consumable used in combat (a scroll, an elixir) stayed "missing" until combat ended, because WoW Forever hides buffs in combat. Now, when a tracked item leaves your bags in combat, it counts as up right away and its icon disappears (the empty spot closes when combat ends). Each icon can be clicked once per fight, so a second click no longer uses (and wastes) another one. Once combat ends the real buffs take over.
 - Fixed: a buff that ended or was removed in combat could stay "up" well after combat. If the game still hid the buffs at the moment combat ended, the old picture stayed until some buff changed. The buffs are now read again every half second until they can be read.
