@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.10.1 (beta)
+
+- Marked compatible with WoW Forever 1.60.2 as well as 1.60.1.
 - Fixed: food could stay hidden without Well Fed. Getting Well-Rested (entering an inn or a city) soon after eating made the addon take Well-Rested for the food's buff. Food now counts as up only with Well Fed, Well-Rested is never learned as an item's buff, and buffs learned that way are forgotten on login.
 
 ## 0.10.0 (beta)

@@ -1,8 +1,8 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: BuffSentinel
 ## Notes: Shows only the consumable buffs you are missing, with a glow. Click to use.
 ## Author: Tasdingao
-## Version: 0.10.0
+## Version: 0.10.1
 ## X-License: MIT
 ## X-Curse-Project-ID: 1899257
 ## IconTexture: Interface\AddOns\BuffSentinel\logo
