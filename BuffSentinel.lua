@@ -1867,6 +1867,35 @@ function commands.clear()
     BS:Clear()
 end
 
+-- What's new: the News page of the editor shows these. Its menu item gets a small dot until the
+-- page has been opened once for this version. Update NEWS with each release that has news.
+local NEWS = {
+    version = "0.10.4",
+    changes = {
+        "Consumables, class buffs and weapon stones used in combat now count as up right away, and their icon goes away.",
+        "In combat each icon can be clicked once, so a second click no longer wastes another item.",
+        "In combat the \"Use next missing buff\" key moves on to the next missing buff each time you press it.",
+        "Elixirs no longer show as missing because of buffs other players cast on you.",
+        "This News page.",
+    },
+    thanks = "To the first 17 people who downloaded BuffSentinel: thank you! It is a small project made in "
+        .. "spare time, and every download, comment and bug report helps it get better.",
+    links = {
+        { title = "CurseForge", note = "Comments, ideas and kind words.",
+          url = "https://www.curseforge.com/wow/addons/buffsentinel" },
+        { title = "GitHub", note = "Bug reports and feature requests.",
+          url = "https://github.com/FelipeLorenzoni/BuffSentinel/issues" },
+    },
+}
+
+function BS:News() return NEWS end
+function BS:NewsUnseen() return account.newsSeen ~= NEWS.version end
+function BS:MarkNewsSeen() account.newsSeen = NEWS.version end
+
+function commands.news()
+    if BS.ShowNews then BS:ShowNews() end
+end
+
 function commands.help()
     chat(#char.entries .. " items watched. Commands:")
     chat("  /bsent - open the editor (list, bags and options)")
@@ -1881,7 +1910,7 @@ function commands.help()
     chat("  /bsent minimap - show or hide the minimap button")
     chat("  /bsent test - show sample warnings for 10 seconds  |  /bsent check - show the alert now")
     chat("  Key Bindings > BuffSentinel > \"Use next missing buff\": one key to rebuff yourself")
-    chat("  /bsent scale <0.5-2>  |  /bsent clear")
+    chat("  /bsent scale <0.5-2>  |  /bsent clear  |  /bsent news - what's new (in the editor)")
 end
 
 SLASH_BUFFSENTINEL1 = "/bsent"

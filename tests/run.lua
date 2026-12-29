@@ -666,6 +666,22 @@ test("a stone used in combat with weapon enchants readable is left to the real e
     stub.combat = false
 end)
 
+------------------------------------------------------------------------ what's new
+test("news: a dot until the page is opened for this version, with thanks and where to give feedback", function()
+    BuffSentinelDB.newsSeen = nil
+    truthy(BS:NewsUnseen(), "new version: unread")
+    wipe(stub.chat)
+    SlashCmdList.BUFFSENTINEL("news")                               -- opens the editor on the News page
+    truthy(not BS:NewsUnseen(), "read once the page is opened")
+    eq(#stub.chat, 0, "nothing in the chat")
+    local news = BS:News()
+    truthy(news.thanks:find("17", 1, true), "thanks for the downloads")
+    eq(news.links[1].url, "https://www.curseforge.com/wow/addons/buffsentinel")
+    truthy(news.links[2].url:find("/issues", 1, true), "where to report bugs")
+    BuffSentinelDB.newsSeen = "0.10.3"
+    truthy(BS:NewsUnseen(), "seen an older version only: unread again")
+end)
+
 ------------------------------------------------------------------------ result
 print(("\n%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

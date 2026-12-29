@@ -7,6 +7,7 @@ BuffSentinel editor (/bsent): one window, a menu on the left and a table on the 
   Class buffs  - your class's self buffs, tick to watch
   Presets      - a ready-made list for a class, spec and level at four tiers
   Settings     - display, warnings, alerts and tests
+  News         - what changed lately, a thank-you, and links for comments and bug reports
 
 The sidebar also shows the list's status counts, its estimated cost per hour and the
 "Send to Auctionator" button. Dropping an item anywhere on the window adds it.
@@ -1448,6 +1449,93 @@ local function buildSettingsPage(page)
     end
 end
 
+------------------------------------------------------------------------ page: news
+-- What changed lately, a thank-you, and where to leave comments or report bugs. Links can't be
+-- opened from the game, so each one sits in a box to copy from (click it, then Ctrl+C).
+local CONTENT_W = WIN_W - SIDE_W - 4
+
+local function linkCard(page, link, width)
+    local card = CreateFrame("Frame", nil, page)
+    card:SetSize(width, 62)
+    fill(card, { 0.1, 0.09, 0.075, 1 })
+    outline(card, { 0.42, 0.34, 0.18, 0.9 })
+    local title = text(card, F.section, link.title)
+    title:SetPoint("TOPLEFT", 12, -9)
+    local note = text(card, F.small, link.note)
+    note:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 8, 1)
+    local box = CreateFrame("EditBox", nil, card)
+    box:SetHeight(22)
+    box:SetPoint("BOTTOMLEFT", 10, 9)
+    box:SetPoint("BOTTOMRIGHT", -10, 9)
+    box:SetAutoFocus(false)
+    box:SetFontObject(F.row)
+    box:SetTextInsets(6, 6, 0, 0)
+    fill(box, { 0.03, 0.03, 0.03, 1 })
+    outline(box, { 0.4, 0.33, 0.18, 1 })
+    box:SetText(link.url)
+    box:SetCursorPosition(0)
+    box:SetScript("OnTextChanged", function(self, typed)         -- read-only: typing puts it back
+        if typed then self:SetText(link.url) self:HighlightText() end
+    end)
+    box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    box:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) self:SetCursorPosition(0) end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    return card
+end
+
+local function buildNewsPage(page)
+    local news = BS:News()
+    pageHeader(page, "News", "What changed lately, and how to reach me.")
+    local y = -62
+    local function section(title)
+        local fs = text(page, F.section, title)
+        fs:SetPoint("TOPLEFT", 18, y)
+        local l = page:CreateTexture(nil, "ARTWORK")
+        l:SetHeight(1)
+        l:SetPoint("LEFT", fs, "RIGHT", 10, 0)
+        l:SetPoint("RIGHT", page, "RIGHT", -22, 0)
+        fade(l, { 0.75, 0.6, 0.3, 0.7 })
+        y = y - 26
+    end
+    local function para(value, indent, color)
+        local fs = text(page, F.row, value, color)
+        fs:SetWordWrap(true)
+        fs:SetJustifyH("LEFT")
+        fs:SetWidth(CONTENT_W - indent - 26)
+        fs:SetPoint("TOPLEFT", indent, y)
+        y = y - math.max(fs:GetStringHeight(), 14) - 7
+        return fs
+    end
+
+    section("What's new in " .. news.version)
+    for _, line in ipairs(news.changes) do
+        local d = dot(page)
+        d:SetSize(6, 6)
+        setDot(d, C.gold)
+        d:SetPoint("TOPLEFT", 24, y - 5)
+        para(line, 38)
+    end
+
+    y = y - 10
+    section("Thank you")
+    para(news.thanks, 18)
+
+    y = y - 10
+    section("Comments, ideas and bugs")
+    para("Links can't be opened from the game: click one, press Ctrl+C and paste it in your browser.", 18, C.muted)
+    local cardW = math.floor((CONTENT_W - 18 - 24 - 12) / 2)
+    for i, link in ipairs(news.links) do
+        local card = linkCard(page, link, cardW)
+        card:SetPoint("TOPLEFT", 18 + (i - 1) * (cardW + 12), y - 4)
+    end
+
+    local sign = text(page, F.section, "- Tasdingao")
+    sign:SetPoint("BOTTOMRIGHT", -26, 14)
+
+    function page:Fill() end
+end
+
 ------------------------------------------------------------------------ frame, sidebar, navigation
 local NAV = {
     { key = "list", label = "My list", icon = "Interface\\Icons\\INV_Potion_93" },
@@ -1455,11 +1543,13 @@ local NAV = {
     { key = "class", label = "Class buffs", icon = "class" },
     { key = "presets", label = "Presets", icon = "Interface\\Icons\\INV_Misc_Book_09" },
     { key = "settings", label = "Settings", icon = "Interface\\Icons\\INV_Misc_Gear_01" },
+    { key = "news", label = "News", icon = "Interface\\Icons\\INV_Letter_15" },
 }
 local NAV_STEP = 34
 
 local function showPage(key)
     current = key
+    if key == "news" then BS:MarkNewsSeen() end
     for k, p in pairs(pages) do p:SetShown(k == key) end
     for k, b in pairs(nav) do
         local on = k == key
@@ -1569,6 +1659,12 @@ local function createWindow()
         b.count = text(b, F.small, "")
         b.count:SetPoint("RIGHT", -10, 0)
         b:SetScript("OnClick", function() showPage(item.key) end)
+        if item.key == "news" then                     -- a small dot until this version's news is read
+            b.new = dot(b)
+            b.new:SetSize(7, 7)
+            setDot(b.new, C.gold)
+            b.new:SetPoint("RIGHT", -12, 0)
+        end
         nav[item.key] = b
     end
 
@@ -1627,7 +1723,7 @@ local function createWindow()
 
     -- pages
     local builders = { list = buildListPage, bags = buildBagsPage, class = buildClassPage,
-                       presets = buildPresetsPage, settings = buildSettingsPage }
+                       presets = buildPresetsPage, settings = buildSettingsPage, news = buildNewsPage }
     for key, build in pairs(builders) do
         local page = CreateFrame("Frame", nil, window)
         page:SetPoint("TOPLEFT", SIDE_W + 2, -HEADER_H - 2)
@@ -1674,6 +1770,7 @@ function refresh(sidebarOnly)
     side.shop:SetEnabled(BS:HasAuctionator())
     nav.list.count:SetText(#BS:Entries())
     nav.bags.count:SetText(#candidates > 0 and #candidates or "")
+    nav.news.new:SetShown(BS:NewsUnseen())
     if sidebarOnly then return end
     if pages[current] then pages[current]:Fill() end
     fillPanel()
@@ -1689,6 +1786,16 @@ function BS:ToggleEditor()
     window:Show()
     -- nothing on the list and nothing in the bags to pick from: start from a preset
     if #BS:Entries() == 0 and #candidates == 0 then showPage("presets") else showPage(current) end
+end
+
+-- /bsent news: open the editor on the News page
+function BS:ShowNews()
+    if not window then createWindow() end
+    if not window:IsShown() then
+        scanBags()
+        window:Show()
+    end
+    showPage("news")
 end
 
 BS.onChange = function() refresh() end

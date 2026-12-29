@@ -44,6 +44,7 @@ Tip: Shift+drag an icon to move the bar. Minimap button: left-click hides/shows 
 | `/bsent notinbags glow\|dim\|hide` | how missing items you don't carry are shown |
 | `/bsent hide [min]` / `show` | hide the bar for a while (30 min by default) / bring it back |
 | `/bsent minimap` | show or hide the minimap button |
+| `/bsent news` | open the News page: what's new, and where to leave comments or report bugs |
 | `/bsent help` | every command |
 
 ## Notes

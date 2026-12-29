@@ -17,7 +17,8 @@ frameMeta.__index = function(self, key)
             f._events[(...)] = true
         elseif key == "IsShown" or key == "IsEnabled" or key == "IsMouseOver" then
             return false
-        elseif key == "GetWidth" or key == "GetHeight" or key == "GetVerticalScroll" or key == "GetStringWidth" then
+        elseif key == "GetWidth" or key == "GetHeight" or key == "GetVerticalScroll" or key == "GetStringWidth"
+            or key == "GetStringHeight" then
             return 100
         elseif key == "GetName" then
             return rawget(f, "_name")

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- News page in the editor: what changed in this version, a thank-you, and links to copy for comments (CurseForge) and bug reports (GitHub). After an update its menu item shows a small dot until you open it. `/bsent news` opens it.
+
 ## 0.10.3
 
 - Fixed: a class buff cast in combat (Mark of the Wild, Arcane Intellect...) stayed "missing" until combat ended. It now counts as up as soon as the cast goes through, and its icon disappears.
