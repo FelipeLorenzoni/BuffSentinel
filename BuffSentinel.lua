@@ -64,6 +64,11 @@ local weaponExpiry = { mh = nil, oh = nil }   -- absolute expiry, false = none, 
 local lastCounts = {}        -- [itemID] = count seen last time
 local consumedAt = {}        -- [itemID] = GetTime() when its count dropped
 local usedInCombat = {}      -- [itemID] = { expires, duration } for items used while buffs are hidden
+local castInCombat = {}      -- [class buff id] = true for class buffs cast while buffs are hidden
+local weaponsHidden = false  -- the game hides weapon enchants right now (in combat)
+local enchantedInCombat = {} -- [hand] = true for a stone, oil or imbue put on while they are hidden
+local clickedAt = {}         -- [entry index] = GetTime() of the last plain click on its icon in combat
+local CLICK_WINDOW = 8       -- seconds a click is trusted for (a stone takes a few to apply)
 local pool = {}              -- icon buttons
 local visibleKey             -- which entries the current layout shows
 local frame, dragBar, dropZone
@@ -543,7 +548,13 @@ end
 
 local function readWeaponEnchants()
     local ok, mh, mhMs, _, _, oh, ohMs = pcall(GetWeaponEnchantInfo)
-    if not ok or isSecret(mh) or isSecret(oh) or isSecret(mhMs) or isSecret(ohMs) then return end
+    if not ok then return end
+    if isSecret(mh) or isSecret(oh) or isSecret(mhMs) or isSecret(ohMs) then
+        weaponsHidden = true                  -- keep the old picture during combat
+        return
+    end
+    weaponsHidden = false
+    wipe(enchantedInCombat)                   -- the real enchants are readable again: they decide
     local now = GetTime()
     weaponExpiry.mh = mh and now + (mhMs or 0) / 1000 or false
     weaponExpiry.oh = oh and now + (ohMs or 0) / 1000 or false
@@ -725,6 +736,7 @@ function BS:RefreshAuras()
         return
     end
     wipe(usedInCombat)                        -- the real buffs are readable again: they decide
+    wipe(castInCombat)
     if not snapshot.hidden or next(snapshot.keys) then
         rememberNewBuffs(snapshot, current)
     end
@@ -732,26 +744,82 @@ function BS:RefreshAuras()
     snapshot = current
 end
 
+-- The hand a stone or oil just went on: the icon clicked for it, else a hand not done yet.
+-- (The same stone can be on the list once per hand.)
+local function handOfStone(itemId, now)
+    local first, free
+    for i, entry in ipairs(char.entries) do
+        if entry.id == itemId and (entry.type == "mh" or entry.type == "oh") then
+            if clickedAt[i] and now - clickedAt[i] < CLICK_WINDOW then return entry.type end
+            first = first or entry.type
+            if not enchantedInCombat[entry.type] then free = free or entry.type end
+        end
+    end
+    return free or first
+end
+
 function BS:RefreshCounts()
     local now = GetTime()
-    for _, entry in ipairs(char.entries) do
-        if entry.type == "buff" then          -- food is matched by Well Fed, it learns nothing
-            local n = Item.Count(entry.id)
-            local before = lastCounts[entry.id]
-            if before and n < before then
-                consumedAt[entry.id] = now
-                -- In combat the buff itself can't be read, so the item leaving the bags is taken as
-                -- the buff being up, for as long as it lasted last time (no timer if never seen).
-                if snapshot.hidden then
-                    local duration = account.durationOf[entry.id]
-                    usedInCombat[entry.id] = { expires = duration and now + duration or math.huge,
-                                               duration = duration }
-                end
+    local kindOf = {}                         -- [itemID] = "buff" | "weapon" for items that left the bags
+    for _, entry in ipairs(char.entries) do   -- food is matched by Well Fed, it learns nothing
+        local kind = entry.type == "buff" and "buff" or (entry.type == "mh" or entry.type == "oh") and "weapon"
+        local id = entry.id
+        if kind and kindOf[id] == nil then
+            local n, before = Item.Count(id), lastCounts[id]
+            kindOf[id] = before ~= nil and n < before and kind or false
+            lastCounts[id] = n
+        end
+    end
+    for id, kind in pairs(kindOf) do
+        if kind == "buff" then
+            consumedAt[id] = now
+            -- In combat the buff itself can't be read, so the item leaving the bags is taken as
+            -- the buff being up, for as long as it lasted last time (no timer if never seen).
+            if snapshot.hidden then
+                local duration = account.durationOf[id]
+                usedInCombat[id] = { expires = duration and now + duration or math.huge, duration = duration }
             end
-            lastCounts[entry.id] = n
+        elseif kind == "weapon" and weaponsHidden then
+            local hand = handOfStone(id, now)     -- the stone is used up once it is on the weapon
+            if hand then enchantedInCombat[hand] = true end
         end
     end
     pairItemsWithBuffs(snapshot)
+end
+
+-- A spell you cast while buffs are hidden: a class buff on the list counts as up until they can be
+-- read again. If the game hides which spell it was too, a click on that buff's icon just before
+-- stands in for it.
+local function spellNameOf(spellId)
+    if spellId == nil or isSecret(spellId) then return nil end
+    for _, get in ipairs({ C_Spell and C_Spell.GetSpellName or false, GetSpellInfo or false }) do
+        if get then
+            local ok, name = pcall(get, spellId)
+            if ok and type(name) == "string" and not isSecret(name) then return name end
+        end
+    end
+end
+
+function BS:SpellCast(spellId)
+    if not snapshot.hidden and not weaponsHidden then return end
+    local name = spellNameOf(spellId)
+    local now = GetTime()
+    for i, entry in ipairs(char.entries) do
+        local def = defOf(entry)
+        local match = false
+        if def and name then
+            for _, cast in ipairs(def.cast) do match = match or cast == name end
+        elseif def then
+            match = clickedAt[i] ~= nil and now - clickedAt[i] < 1
+        end
+        if match then
+            if def.weapon then
+                if weaponsHidden then enchantedInCombat[def.weapon] = true end
+            elseif snapshot.hidden then
+                castInCombat[def.id] = true
+            end
+        end
+    end
 end
 
 ------------------------------------------------------------------------ status of an entry
@@ -762,11 +830,15 @@ function BS:Status(entry)
     local expires, duration
     local def = defOf(entry)
     local hand = (entry.type == "mh" or entry.type == "oh") and entry.type or (def and def.weapon)
-    if hand then
+    if hand and weaponsHidden and enchantedInCombat[hand] then
+        expires = math.huge                   -- put on in combat: up, no timer until it can be read
+    elseif hand then
         expires = weaponExpiry[hand]
         if expires == nil then return "missing" end
     elseif snapshot.hidden and entry.id and usedInCombat[entry.id] then
         expires, duration = usedInCombat[entry.id].expires, usedInCombat[entry.id].duration
+    elseif snapshot.hidden and def and castInCombat[def.id] then
+        expires = math.huge
     else
         local aura = auraFor(entry, snapshot)
         expires = aura and (aura.expires > 0 and aura.expires or math.huge) or false
@@ -903,7 +975,12 @@ local function onEnterIcon(self)
 end
 
 local function onIconClicked(self, mouseButton, isDown)
-    if isDown or combatLocked() or not IsControlKeyDown() then return end
+    if isDown then return end
+    if combatLocked() then
+        if not IsModifierKeyDown() and self.entryIndex then clickedAt[self.entryIndex] = GetTime() end
+        return
+    end
+    if not IsControlKeyDown() then return end
     GameTooltip:Hide()
     if mouseButton == "RightButton" then
         BS:Remove(self.entryIndex)
@@ -1300,10 +1377,36 @@ end
 -- An invisible secure button that the "Use next missing buff" key clicks. Before combat its
 -- macro is set to the first missing entry you can actually fix (have the item / know the spell),
 -- so pressing the key repeatedly rebuffs you one entry at a time.
+-- In combat the addon can't change it, so it is given the whole list beforehand (bs-macro-1, -2...)
+-- and secure code moves to the next one after each press, skipping entries whose icon was clicked
+-- already, and marks the icon so a click on it can't use a second one.
 BINDING_HEADER_BUFFSENTINEL = "BuffSentinel"
 _G["BINDING_NAME_CLICK BuffSentinelNextButton:LeftButton"] = "Use next missing buff"
 
+local NEXT_BEFORE = [[
+    if not PlayerInCombat() then return end
+    local step = self:GetAttribute("bs-step") or 1
+    local icon = self:GetFrameRef("bs-icon-" .. step)
+    while icon and icon:GetAttribute("bs-used") do
+        step = step + 1
+        icon = self:GetFrameRef("bs-icon-" .. step)
+    end
+    if step ~= (self:GetAttribute("bs-step") or 1) then
+        self:SetAttribute("bs-step", step)
+        self:SetAttribute("macrotext", self:GetAttribute("bs-macro-" .. step))
+    end
+    if not self:GetAttribute("macrotext") then return false end
+    if not down then return nil, "used" end
+]]
+local NEXT_AFTER = [[
+    local step = self:GetAttribute("bs-step") or 1
+    local icon = self:GetFrameRef("bs-icon-" .. step)
+    if icon then icon:SetAttribute("bs-used", true) end
+    self:SetAttribute("bs-step", step + 1)
+    self:SetAttribute("macrotext", self:GetAttribute("bs-macro-" .. (step + 1)))
+]]
 local nextButton
+local nextSteps = 0
 
 function BS:UpdateNextButton(wanted)
     if not nextButton then
@@ -1315,18 +1418,29 @@ function BS:UpdateNextButton(wanted)
         nextButton:RegisterForClicks("AnyUp", "AnyDown")
         -- pressing the key means "I want my buffs now": a hidden bar comes back
         nextButton:HookScript("OnClick", function() BS:ShowBar() end)
+        clickGuard = clickGuard or CreateFrame("Frame", nil, nil, "SecureHandlerBaseTemplate")
+        clickGuard:WrapScript(nextButton, "OnClick", NEXT_BEFORE, NEXT_AFTER)
     end
-    local macro
-    for _, i in ipairs(testing() and {} or wanted) do      -- never use real items for test samples
+    local steps = {}                                        -- { macro, icon }
+    for slot, i in ipairs(testing() and {} or wanted) do    -- never use real items for test samples
         local entry = char.entries[i]
         local status, _, count = self:DisplayState(i, entry)
-        if status ~= "ok" and count ~= 0 then
-            macro = useMacro(entry, true)
-            if macro then break end
+        local macro = status ~= "ok" and count ~= 0 and useMacro(entry, true)
+        if macro then steps[#steps + 1] = { macro = macro, icon = pool[slot] } end
+    end
+    for n = 1, math.max(#steps, nextSteps) do
+        local step = steps[n]
+        nextButton:SetAttribute("bs-macro-" .. n, step and step.macro or nil)
+        if step and step.icon and SecureHandlerSetFrameRef then
+            SecureHandlerSetFrameRef(nextButton, "bs-icon-" .. n, step.icon)
+        else
+            nextButton:SetAttribute("frameref-bs-icon-" .. n, nil)
         end
     end
-    nextButton:SetAttribute("type", macro and "macro" or nil)
-    nextButton:SetAttribute("macrotext", macro)
+    nextSteps = #steps
+    nextButton:SetAttribute("bs-step", 1)
+    nextButton:SetAttribute("type", steps[1] and "macro" or nil)
+    nextButton:SetAttribute("macrotext", steps[1] and steps[1].macro or nil)
 end
 
 ------------------------------------------------------------------------ minimap button
@@ -1806,6 +1920,12 @@ function handlers.UNIT_AURA(unit)
 end
 handlers.UNIT_INVENTORY_CHANGED = handlers.UNIT_AURA
 
+function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellId)
+    if unit ~= "player" or not frame then return end
+    BS:SpellCast(spellId)
+    BS:Redraw()
+end
+
 function handlers.BAG_UPDATE_DELAYED()
     if not frame then return end
     BS:RefreshCounts()
@@ -1901,7 +2021,7 @@ events:SetScript("OnUpdate", function(_, elapsed)
 end)
 
 for event in pairs(handlers) do
-    if event == "UNIT_AURA" or event == "UNIT_INVENTORY_CHANGED" then
+    if event == "UNIT_AURA" or event == "UNIT_INVENTORY_CHANGED" or event == "UNIT_SPELLCAST_SUCCEEDED" then
         events:RegisterUnitEvent(event, "player")
     else
         pcall(events.RegisterEvent, events, event)   -- an event this client lacks is skipped

@@ -48,7 +48,7 @@ Tip: Shift+drag an icon to move the bar. Minimap button: left-click hides/shows 
 
 ## Notes
 
-- WoW Forever hides buff details during combat. The bar keeps the last known state (timers keep counting) and rearranges itself when combat ends. A consumable you use in combat counts as up right away and its icon disappears.
+- WoW Forever hides buff details during combat. The bar keeps the last known state (timers keep counting) and rearranges itself when combat ends. A consumable, class buff or weapon stone/oil you use in combat counts as up right away and its icon disappears. In combat the "Use next missing buff" key moves on to the next missing buff each time you press it.
 - Settings and the list are saved per character.
 
 ## License

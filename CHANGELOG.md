@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a class buff cast in combat (Mark of the Wild, Arcane Intellect...) stayed "missing" until combat ended. It now counts as up as soon as the cast goes through, and its icon disappears.
+- Fixed: weapon stones, oils and imbues put on in combat now count as up right away too, when the game hides weapon enchants in combat. With the same stone on both hands, the hand whose icon you clicked gets it.
+- Fixed: in combat the "Use next missing buff" key used the same item on every press (the addon can't change it in combat), wasting one each time. It now moves on to the next missing buff after each press, skips buffs whose icon you already clicked, and an icon can't be clicked after the key used it.
+
 ## 0.10.2
 
 - Fixed: a consumable used in combat (a scroll, an elixir) stayed "missing" until combat ended, because WoW Forever hides buffs in combat. Now, when a tracked item leaves your bags in combat, it counts as up right away and its icon disappears (the empty spot closes when combat ends). Each icon can be clicked once per fight, so a second click no longer uses (and wastes) another one. Once combat ends the real buffs take over.

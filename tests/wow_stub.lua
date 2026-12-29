@@ -87,6 +87,7 @@ function GetCursorPosition() return 0, 0 end
 function InCombatLockdown() return stub.combat end
 function IsControlKeyDown() return false end
 function IsShiftKeyDown() return false end
+function IsModifierKeyDown() return false end
 function IsInInstance() return false end
 function GetCursorInfo() end
 function ClearCursor() end
@@ -94,7 +95,18 @@ function UnitClass() return stub.class[1], stub.class[2] end
 function UnitLevel() return stub.level end
 function UnitIsDeadOrGhost() return false end
 function GetInventoryItemID() return nil end
-function GetWeaponEnchantInfo() return false, 0, 0, 0, false, 0, 0, 0 end
+-- weapon enchants: stub.weapon = { mh = seconds left or nil, oh = ... }; stub.weaponsHidden = true
+-- answers with secret values, as Forever may in combat
+stub.weapon = {}
+stub.SECRET = setmetatable({}, { __tostring = function() return "<secret>" end })
+function issecretvalue(v) return v == stub.SECRET end
+function GetWeaponEnchantInfo()
+    if stub.weaponsHidden then
+        return stub.SECRET, stub.SECRET, 0, 0, stub.SECRET, stub.SECRET, 0, 0
+    end
+    local mh, oh = stub.weapon.mh, stub.weapon.oh
+    return mh ~= nil, (mh or 0) * 1000, 0, 0, oh ~= nil, (oh or 0) * 1000, 0, 0
+end
 
 C_Timer = { After = function(_, fn) fn() end }
 
@@ -115,6 +127,9 @@ C_Spell = {
     GetSpellInfo = function(name)
         local s = stub.known[name]
         if s then return { name = name, spellID = s[1], iconID = s[2] } end
+    end,
+    GetSpellName = function(id)
+        for name, s in pairs(stub.known) do if s[1] == id then return name end end
     end,
 }
 C_UnitAuras = {

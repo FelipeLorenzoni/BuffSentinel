@@ -27,6 +27,7 @@ local function truthy(v, msg) if not v then error(msg or "expected a true value"
 local function resetList()
     wipe(BS:Entries())
     stub.bags = {}
+    stub.combat, stub.aurasHidden, stub.weaponsHidden = false, false, false   -- a failed test may leave them on
 end
 
 ------------------------------------------------------------------------ money
@@ -578,6 +579,91 @@ test("a buff removed in combat shows missing soon after combat, even if buffs we
     stub.aurasHidden = false                                        -- readable again, no UNIT_AURA comes
     stub.tick(1)
     eq(BS:Status(entry), "missing", "the next tick reads the buffs again")
+end)
+
+------------------------------------------------------------------------ class buffs and weapons in combat
+local function classBuff(key)
+    for _, def in ipairs(BS:ClassBuffs()) do if def.key == key then return def end end
+end
+
+test("a class buff cast in combat counts as up until the buffs can be read", function()
+    resetList()
+    stub.known["Mark of the Wild"] = { 1126, 136078 }
+    BS:AddClassBuff(classBuff("motw"))
+    local entry = BS:Entries()[1]
+    stub.auras = {}
+    BS:RefreshAuras()
+    eq(BS:Status(entry), "missing")
+
+    stub.combat, stub.aurasHidden = true, true
+    BS:RefreshAuras()
+    stub.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", 9999)   -- some other spell
+    eq(BS:Status(entry), "missing", "another spell is not the buff")
+    stub.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-2", 1126)
+    local status, left = BS:Status(entry)
+    eq(status, "ok", "up right after casting it")
+    eq(left, nil, "no timer")
+
+    stub.combat, stub.aurasHidden = false, false                    -- the real buffs decide again
+    BS:RefreshAuras()
+    eq(BS:Status(entry), "missing", "the combat guess is not kept")
+    stub.known["Mark of the Wild"] = nil
+end)
+
+test("a spell cast with buffs readable changes nothing", function()
+    resetList()
+    stub.known["Mark of the Wild"] = { 1126, 136078 }
+    BS:AddClassBuff(classBuff("motw"))
+    stub.auras = {}
+    BS:RefreshAuras()
+    stub.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", 1126)  -- cast failed to land, say
+    eq(BS:Status(BS:Entries()[1]), "missing")
+    stub.known["Mark of the Wild"] = nil
+end)
+
+local STONE = 2863
+test("a stone put on in combat, with weapon enchants hidden, counts as up on its hand", function()
+    resetList()
+    stub.items[STONE] = { name = "Coarse Sharpening Stone", classID = 0, subClassID = 8 }
+    stub.bags[STONE] = 4
+    BS:Add(STONE, "mh", true)
+    BS:Add(STONE, "oh", true)
+    local mh, oh = BS:Entries()[1], BS:Entries()[2]
+    stub.weapon = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    eq(BS:Status(mh), "missing")
+
+    stub.combat, stub.weaponsHidden = true, true
+    BS:RefreshAuras()
+    stub.bags[STONE] = 3
+    BS:RefreshCounts()
+    eq(BS:Status(mh), "ok", "the first stone goes on the first hand")
+    eq(BS:Status(oh), "missing", "the other hand is still bare")
+    stub.bags[STONE] = 2
+    BS:RefreshCounts()
+    eq(BS:Status(oh), "ok", "the second stone goes on the other hand")
+
+    stub.combat, stub.weaponsHidden = false, false
+    stub.weapon = { mh = 1800 }                                     -- the off hand one didn't take
+    BS:RefreshAuras()
+    eq(BS:Status(mh), "ok")
+    eq(BS:Status(oh), "missing", "the real enchants decide again")
+    stub.weapon = {}
+end)
+
+test("a stone used in combat with weapon enchants readable is left to the real enchant", function()
+    resetList()
+    stub.bags[STONE] = 4
+    BS:Add(STONE, "mh", true)
+    stub.weapon = {}
+    BS:RefreshAuras()
+    BS:RefreshCounts()
+    stub.combat = true
+    stub.bags[STONE] = 3                                            -- e.g. used on the other hand
+    BS:RefreshCounts()
+    eq(BS:Status(BS:Entries()[1]), "missing")
+    stub.combat = false
 end)
 
 ------------------------------------------------------------------------ result
