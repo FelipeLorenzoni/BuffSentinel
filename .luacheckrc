@@ -29,7 +29,7 @@ read_globals = {
     "DEFAULT_CHAT_FRAME", "UISpecialFrames", "hooksecurefunc",
     -- units, combat, input
     "UnitClass", "UnitLevel", "UnitBuff", "UnitIsDeadOrGhost", "InCombatLockdown",
-    "IsControlKeyDown", "IsShiftKeyDown", "IsInInstance", "GetTime", "GetCursorInfo", "ClearCursor",
+    "IsControlKeyDown", "IsShiftKeyDown", "IsModifierKeyDown", "SecureHandlerSetFrameRef", "IsInInstance", "GetTime", "GetCursorInfo", "ClearCursor",
     -- items, spells, containers
     "C_Item", "C_Spell", "C_Container", "C_UnitAuras", "C_TooltipInfo", "C_Timer", "C_AddOns",
     "GetItemCount", "GetItemIcon", "GetItemInfo", "GetItemInfoInstant", "GetItemSpell", "GetSpellInfo",

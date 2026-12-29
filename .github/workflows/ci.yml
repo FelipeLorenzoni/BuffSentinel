@@ -1,0 +1,27 @@
+# Tests and lint on every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1 and luacheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1 lua-check
+
+      - name: Tests
+        run: |
+          lua5.1 tests/run.lua | tee "$RUNNER_TEMP/tests.txt"
+          grep -q " 0 failed" "$RUNNER_TEMP/tests.txt"
+          lua5.1 tests/show_preset.lua > /dev/null
+
+      - name: Lint
+        run: luacheck .
