@@ -2,7 +2,7 @@
 ## Title: BuffSentinel
 ## Notes: Shows only the consumable buffs you are missing, with a glow. Click to use.
 ## Author: Tasdingao
-## Version: 0.10.2
+## Version: 0.10.3
 ## X-License: MIT
 ## X-Curse-Project-ID: 1899257
 ## IconTexture: Interface\AddOns\BuffSentinel\logo

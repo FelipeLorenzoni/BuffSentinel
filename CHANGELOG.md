@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.3
 
 - Fixed: a class buff cast in combat (Mark of the Wild, Arcane Intellect...) stayed "missing" until combat ended. It now counts as up as soon as the cast goes through, and its icon disappears.
 - Fixed: weapon stones, oils and imbues put on in combat now count as up right away too, when the game hides weapon enchants in combat. With the same stone on both hands, the hand whose icon you clicked gets it.
