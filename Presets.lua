@@ -353,6 +353,13 @@ end
 local UPGRADE_KINDS = { food = true, elixir = true, scroll = true, blade = true, blunt = true,
                         spelloil = true, instant = true, deadly = true }
 local byId
+local function catalogRow(itemId)
+    if not byId then
+        byId = {}
+        for _, row in ipairs(CATALOG) do byId[row[1]] = row end
+    end
+    return byId[itemId]
+end
 
 -- "+8 Agility, +2% crit"
 local function effectText(stats)
@@ -369,11 +376,7 @@ end
 -- Returns upgradeID, effect text, required level; nil when the item is the best of its kind for
 -- `level` (default: yours) or isn't in the catalog.
 function BS:UpgradeFor(itemId, level)
-    if not byId then
-        byId = {}
-        for _, row in ipairs(CATALOG) do byId[row[1]] = row end
-    end
-    local own = byId[itemId]
+    local own = catalogRow(itemId)
     if not own or not UPGRADE_KINDS[own[3]] then return nil end
     level = level or UnitLevel("player") or 60
     local best, bestGain
@@ -392,6 +395,41 @@ function BS:UpgradeFor(itemId, level)
         end
     end
     if best then return best[1], effectText(best[4]), best[2] end
+end
+
+-- Elixirs and scrolls that raise the same stat don't add up (the presets never pick two), so of
+-- two on your list the stronger one is enough. True when item `strong` gives at least as much of
+-- every stat item `weak` gives (Elixir of Lesser Agility +8 covers Scroll of Agility +5); the
+-- second value is true when it gives more of one.
+local STAT_KINDS = { elixir = true, scroll = true }
+
+function BS:Covers(strongId, weakId)
+    if strongId == weakId then return false end
+    local strong, weak = catalogRow(strongId), catalogRow(weakId)
+    if not (strong and weak and STAT_KINDS[strong[3]] and STAT_KINDS[weak[3]]) then return false end
+    local more = false
+    for stat, amount in pairs(weak[4]) do
+        local other = strong[4][stat]
+        if not other or other < amount then return false end
+        if other > amount then more = true end
+    end
+    return true, more
+end
+
+-- the item on your list that is stronger than this one for the same stat(s), if any
+function BS:StrongerOnList(entry)
+    if not entry or entry.type ~= "buff" or not entry.id then return nil end
+    for _, other in ipairs(self:Entries()) do
+        if other.type == "buff" and other.id then
+            local covers, more = self:Covers(other.id, entry.id)
+            if covers and more then return other end
+        end
+    end
+end
+
+function BS:EffectOf(itemId)
+    local row = catalogRow(itemId)
+    return row and effectText(row[4]) or nil
 end
 
 -- "blade" or "blunt" for the weapon in a hand, nil when it isn't a melee weapon

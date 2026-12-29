@@ -621,10 +621,14 @@ end
 
 local directAura                -- forward
 
--- the aura of the spell an item casts when used (Elixir of Lesser Defense: "Armor"), if you have it
+-- the aura of the spell an item casts when used (Elixir of Lesser Defense: "Armor"), if you have it.
+-- By spell ID when it is known: different items can give buffs of the same name (Scroll of Agility
+-- and Elixir of Lesser Agility both give "Agility", +5 and +8), so a name alone can be the other one.
+-- An item whose buff has another ID than its spell learns it (account.buffsOf) on first use.
 local function ownSpellAura(itemId, auras)
     local spellName, spellId = Item.UseSpell(itemId)
-    local hit = (spellId and auras.byId[spellId]) or (spellName and auras.byName[spellName])
+    local hit
+    if spellId then hit = auras.byId[spellId] else hit = spellName and auras.byName[spellName] end
     if hit and not NOT_A_RESULT[hit.name] then return hit end
 end
 
@@ -635,6 +639,16 @@ local function auraFor(entry, auras)
     if entry.type == "mh" or entry.type == "oh" then return nil end
     local def = defOf(entry)
     if def and def.weapon then return nil end
+    -- an item on the list that raises the same stat at least as much (never the other way round:
+    -- with only the weaker one up, the stronger one still shows, so you use the best one)
+    if entry.type == "buff" and entry.id and BS.Covers then
+        for _, other in ipairs(char.entries) do
+            if other.type == "buff" and other.id and BS:Covers(other.id, entry.id) then
+                local hit = directAura(other, auras)
+                if hit then return hit end
+            end
+        end
+    end
     for name in pairs(BS:CoversOf(entry)) do
         local hit = auras.byName[name]
         if hit then return hit end
@@ -1870,13 +1884,11 @@ end
 -- What's new: the News page of the editor shows these. Its menu item gets a small dot until the
 -- page has been opened once for this version. Update NEWS with each release that has news.
 local NEWS = {
-    version = "0.10.4",
+    version = "0.10.5",
     changes = {
-        "Consumables, class buffs and weapon stones used in combat now count as up right away, and their icon goes away.",
-        "In combat each icon can be clicked once, so a second click no longer wastes another item.",
-        "In combat the \"Use next missing buff\" key moves on to the next missing buff each time you press it.",
-        "Elixirs no longer show as missing because of buffs other players cast on you.",
-        "This News page.",
+        "Two items whose buffs share a name (Scroll of Agility and Elixir of Lesser Agility) are no longer taken for each other.",
+        "With two elixirs or scrolls for the same stat on your list, the stronger one is always asked for, and the weaker one isn't while the stronger one is up.",
+        "A \"Weaker\" badge in My list and From bags shows which item is weaker than one already on your list.",
     },
     thanks = "To the first 17 people who downloaded BuffSentinel: thank you! It is a small project made in "
         .. "spare time, and every download, comment and bug report helps it get better.",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.5
+
+- Fixed: two items whose buffs have the same name (Scroll of Agility +5 and Elixir of Lesser Agility +8, both "Agility") were taken for each other, so using the scroll took the elixir off the bar. Buffs are now matched by spell ID.
+- Two elixirs or scrolls on your list that raise the same stat: while the stronger one is up the weaker one isn't asked for, but with only the weaker one up the stronger one still shows, so you always use the best. The weaker one gets an amber "Weaker" badge in the editor saying which item on your list is stronger, so you can remove it. The From bags page shows the same badge on a bag item that is weaker than one already on your list, and doesn't pre-check it.
+
 ## 0.10.4
 
 - News page in the editor: what changed in this version, a thank-you, and links to copy for comments (CurseForge) and bug reports (GitHub). After an update its menu item shows a small dot until you open it. `/bsent news` opens it.

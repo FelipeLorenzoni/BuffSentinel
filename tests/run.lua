@@ -666,6 +666,44 @@ test("a stone used in combat with weapon enchants readable is left to the real e
     stub.combat = false
 end)
 
+------------------------------------------------------------------------ two items for the same stat
+-- Scroll of Agility (+5) and Elixir of Lesser Agility (+8) both give a buff named "Agility"
+local AGI_SCROLL, AGI_ELIXIR = 3012, 3390
+local function addAgility()
+    resetList()
+    wipe(BuffSentinelDB.buffsOf)
+    stub.items[AGI_SCROLL] = { name = "Scroll of Agility", classID = 0, subClassID = 4, spell = "Agility", spellId = 8115 }
+    stub.items[AGI_ELIXIR] = { name = "Elixir of Lesser Agility", classID = 0, subClassID = 2, spell = "Agility", spellId = 2374 }
+    stub.bags[AGI_SCROLL], stub.bags[AGI_ELIXIR] = 3, 3
+    BS:Add(AGI_SCROLL, "buff", true)
+    BS:Add(AGI_ELIXIR, "buff", true)
+    return BS:Entries()[1], BS:Entries()[2]
+end
+
+test("the weaker scroll up: the stronger elixir with a buff of the same name still shows", function()
+    local scroll, elixir = addAgility()
+    stub.auras = { aura("Agility", 8115, 1800) }
+    BS:RefreshAuras()
+    eq(BS:Status(scroll), "ok")
+    eq(BS:Status(elixir), "missing", "the scroll's buff is not the elixir's")
+end)
+
+test("the stronger elixir up: the weaker scroll for the same stat is not asked for", function()
+    local scroll, elixir = addAgility()
+    stub.auras = { aura("Agility", 2374, 3600) }
+    BS:RefreshAuras()
+    eq(BS:Status(elixir), "ok")
+    eq(BS:Status(scroll), "ok", "covered by the elixir")
+end)
+
+test("the editor can tell which of two items for the same stat is the weaker one", function()
+    local scroll, elixir = addAgility()
+    eq(BS:StrongerOnList(scroll), elixir, "the scroll is weaker")
+    eq(BS:StrongerOnList(elixir), nil, "the elixir is the best one")
+    eq(BS:EffectOf(AGI_ELIXIR), "+8 Agility")
+    truthy(not BS:Covers(AGI_SCROLL, 3389), "agility says nothing about armor")
+end)
+
 ------------------------------------------------------------------------ what's new
 test("news: a dot until the page is opened for this version, with thanks and where to give feedback", function()
     BuffSentinelDB.newsSeen = nil

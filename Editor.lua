@@ -431,6 +431,9 @@ local function scanBags()
                     if kind then
                         local old = before[itemId]
                         local c = { id = itemId, kind = kind, likely = likely, checked = likely }
+                        if likely and BS.StrongerOnList and BS:StrongerOnList({ id = itemId, type = kind }) then
+                            c.checked = false               -- weaker than an item on the list
+                        end
                         if old then c.kind, c.checked = old.kind, old.checked end
                         found[#found + 1] = c
                     end
@@ -536,9 +539,54 @@ local function addUpgradeLines(entry)
     GameTooltip:AddLine(("%s  |cff9a968e%s, level %d|r"):format(Item.Name(id), effect, req), 1, 1, 1)
 end
 
+-- another item on the list raises the same stat more: this one only counts while that one is out
+local function strongerOf(entry)
+    return BS.StrongerOnList and BS:StrongerOnList(entry) or nil
+end
+
+local function addWeakerLines(entry, fromBags)
+    local other = strongerOf(entry)
+    if not other then return end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Stronger on your list:", 1, 0.63, 0.13)
+    GameTooltip:AddLine(("%s  |cff9a968e%s|r"):format(Item.Name(other.id), BS:EffectOf(other.id) or ""), 1, 1, 1)
+    if fromBags then
+        GameTooltip:AddLine(("They raise the same stat and don't add up, so adding this one does little: "
+            .. "while %s is up it won't be asked for."):format(Item.Name(other.id)), 0.8, 0.8, 0.8, true)
+    else
+        GameTooltip:AddLine(("They raise the same stat and don't add up. While %s is up this one isn't asked for; "
+            .. "you can remove it from the list."):format(Item.Name(other.id)), 0.8, 0.8, 0.8, true)
+    end
+end
+
+-- amber "Weaker" badge on a row; entryOf(row) gives the entry (or bag item) it is about
+local function weakerBadge(r, entryOf, fromBags, onClick)
+    local b = CreateFrame("Button", nil, r)
+    b:SetSize(56, 16)
+    fill(b, { 0.34, 0.2, 0.04, 0.9 })
+    outline(b, { 0.85, 0.55, 0.15, 0.9 }, 1)
+    b.label = text(b, F.tiny, "WEAKER")
+    b.label:SetPoint("CENTER")
+    b.label:SetTextColor(1, 0.78, 0.4)
+    if onClick then b:SetScript("OnClick", onClick) end
+    b:SetScript("OnEnter", function(self)
+        local entry = entryOf(self:GetParent())
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(entry.id and Item.Name(entry.id) or BS:EntryName(entry))
+        addWeakerLines(entry, fromBags)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    return b
+end
+
+-- a bag item as the list entry it would become
+local function asEntry(cand) return { id = cand.id, type = cand.kind } end
+
 local function showItemTooltip(owner, entry)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     BS:FillTooltip(entry)
+    addWeakerLines(entry)
     addUpgradeLines(entry)
     GameTooltip:Show()
 end
@@ -660,6 +708,9 @@ local function buildListPage(page)
                 GameTooltip:Show()
             end)
             r.upgrade:SetScript("OnLeave", GameTooltip_Hide)
+            -- amber "Weaker" badge: a stronger item for the same stat is on the list
+            r.weaker = weakerBadge(r, function(row) return row.entry end, false,
+                function(self) openPanel(self:GetParent().entry) end)
             r:SetScript("OnClick", function(self) if self.entry then openPanel(self.entry) end end)
             rows[n] = r
         end
@@ -695,7 +746,7 @@ local function buildListPage(page)
                 local r = itemRow(n)
                 r.entry = nil
                 styleGroup(r, g.title, up .. "/" .. #list, collapsed[g.key])
-                r.gear:Hide() r.up:Hide() r.down:Hide() r.remove:Hide() r.upgrade:Hide()
+                r.gear:Hide() r.up:Hide() r.down:Hide() r.remove:Hide() r.upgrade:Hide() r.weaker:Hide()
                 r:SetScript("OnClick", function() collapsed[g.key] = not collapsed[g.key] page:Fill() end)
                 r:SetScript("OnEnter", nil)
                 r:SetPoint("TOPLEFT", 0, -y)
@@ -722,11 +773,15 @@ local function buildListPage(page)
                         r.icon:SetDesaturated(not learned)
                         r.name:ClearAllPoints()
                         r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
-                        local hasUpgrade = upgradeOf(entry) ~= nil
+                        local weaker = strongerOf(entry) ~= nil          -- one badge: weaker wins
+                        local hasUpgrade = not weaker and upgradeOf(entry) ~= nil
                         r.upgrade:ClearAllPoints()
                         r.upgrade:SetPoint("RIGHT", r, "RIGHT", -170, 0)
                         r.upgrade:SetShown(hasUpgrade)
-                        r.name:SetPoint("RIGHT", r, "RIGHT", hasUpgrade and -232 or -190, 0)
+                        r.weaker:ClearAllPoints()
+                        r.weaker:SetPoint("RIGHT", r, "RIGHT", -170, 0)
+                        r.weaker:SetShown(weaker)
+                        r.name:SetPoint("RIGHT", r, "RIGHT", (hasUpgrade or weaker) and -232 or -190, 0)
                         r.name:SetText(BS:EntryName(entry) .. (entry.type == "oh" and " |cff9a968e(off hand)|r" or "")
                             .. (def and not learned and " |cff9a968e(not learned)|r" or ""))
                         r.name:SetTextColor(unpack(learned and C.text or C.off))
@@ -1052,6 +1107,8 @@ local function buildBagsPage(page)
                                 local cand = self:GetParent().cand
                                 openDropdown(self, TYPE_OPTIONS, cand.kind, function(value) cand.kind = value page:Fill() end)
                             end, 18)
+                            r.weaker = weakerBadge(r, function(row) return asEntry(row.cand) end, true,
+                                function(self) self:GetParent().check:Click() end)
                         end
                         styleItem(r)
                         r.cand = c
@@ -1062,7 +1119,11 @@ local function buildBagsPage(page)
                         r.icon:SetTexture(Item.Texture(c.id)) r.icon:SetDesaturated(false)
                         r.name:ClearAllPoints()
                         r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
-                        r.name:SetPoint("RIGHT", r, "RIGHT", -170, 0)
+                        local weaker = strongerOf(asEntry(c)) ~= nil
+                        r.weaker:ClearAllPoints()
+                        r.weaker:SetPoint("RIGHT", r, "RIGHT", -156, 0)
+                        r.weaker:SetShown(weaker)
+                        r.name:SetPoint("RIGHT", r, "RIGHT", weaker and -218 or -170, 0)
                         r.name:SetText(Item.Name(c.id))
                         r.name:SetTextColor(unpack(c.likely and C.text or C.muted))
                         r.kind:Show() r.kind:ClearAllPoints() r.kind:SetPoint("RIGHT", r, "RIGHT", -64, 0)
@@ -1075,6 +1136,7 @@ local function buildBagsPage(page)
                             if not pcall(GameTooltip.SetItemByID, GameTooltip, self.cand.id) then
                                 GameTooltip:AddLine(Item.Name(self.cand.id))
                             end
+                            addWeakerLines(asEntry(self.cand), true)
                             GameTooltip:Show()
                         end)
                         r:SetPoint("TOPLEFT", 0, -y) r:SetPoint("RIGHT", sf.content, "RIGHT") r:Show()
