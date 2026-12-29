@@ -1887,7 +1887,8 @@ local NEWS = {
     version = "0.10.5",
     changes = {
         "Two items whose buffs share a name (Scroll of Agility and Elixir of Lesser Agility) are no longer taken for each other.",
-        "With two elixirs or scrolls for the same stat on your list, the stronger one is always asked for, and the weaker one isn't while the stronger one is up.",
+        "With two elixirs or scrolls for the same stat on your list, the stronger one is always asked for, "
+            .. "and the weaker one isn't while the stronger one is up.",
         "A \"Weaker\" badge in My list and From bags shows which item is weaker than one already on your list.",
     },
     thanks = "To the first 17 people who downloaded BuffSentinel: thank you! It is a small project made in "
