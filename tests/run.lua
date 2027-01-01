@@ -792,8 +792,11 @@ end)
 
 test("clean up: mails to the bank character, without soulbound or refused items", function()
     addAgility()
-    local log = fillBags({ { AGI_ELIXIR, 2 }, { AGI_SCROLL, 1, bound = true }, { AGI_SCROLL, 1, refused = true },
+    local REFUSED = 99902
+    stub.items[REFUSED] = { name = "A Refused Potion", classID = 0, subClassID = 1, spell = "Odd", spellId = 1 }
+    local log = fillBags({ { AGI_ELIXIR, 2 }, { AGI_SCROLL, 1, bound = true }, { REFUSED, 1, refused = true },
                            { AGI_SCROLL, 3 }, { POTION, 5 } })
+    BS:CheckCleanup(cleanupItem(REFUSED), true)
     log.attached[1] = 99                                            -- something you attached yourself
     BS:SetBankName("  Bankalt ")
     eq(BS:MailChecked(), 0, "no mailbox open")
@@ -811,9 +814,48 @@ test("clean up: mails to the bank character, without soulbound or refused items"
     eq(log.cursor, nil, "nothing left on the cursor")
 end)
 
+test("clean up: what can't be mailed is a row of its own, still sellable", function()
+    addAgility()
+    local WATER, ODD = 5350, 99901
+    stub.items[WATER] = { name = "Conjured Water", classID = 0, subClassID = 1, spell = "Drink", spellId = 430 }
+    stub.items[ODD] = { name = "Odd Potion", classID = 0, subClassID = 1, spell = "Odd", spellId = 1 }
+    ITEM_CONJURED = "Conjured Item"
+    local realLines = BS.TooltipLines
+    BS.TooltipLines = function(id) return id == WATER and { "Conjured Water", "Conjured Item" } or { "Name", "Use: x" } end
+    local log = fillBags({ { AGI_ELIXIR, 2 }, { AGI_SCROLL, 1, bound = true }, { AGI_SCROLL, 3 }, { WATER, 4 },
+                           { ODD, 1, refused = true } })
+    local ok, err = pcall(function()
+        local rows = {}
+        for _, item in ipairs(BS:CleanupItems()) do rows[item.key] = item end
+        eq(rows[AGI_SCROLL .. ":nomail"].noMail, "Soulbound")
+        eq(rows[AGI_SCROLL .. ":nomail"].count, 1)
+        eq(rows[tostring(AGI_SCROLL)].noMail, nil)
+        eq(rows[tostring(AGI_SCROLL)].count, 3)
+        eq(rows[WATER .. ":nomail"].noMail, "Conjured")
+        -- each row has its own tick: sell the soulbound scroll, keep the other for the mail
+        BS:CheckCleanup(rows[tostring(AGI_SCROLL)], false)
+        stub.fire("MERCHANT_SHOW")
+        eq(BS:SellChecked(), 1)
+        stub.fire("MERCHANT_CLOSED")
+        eq(log.used[1], 2, "the soulbound stack")
+        -- something the mail refuses for any other reason moves to that group
+        eq(cleanupItem(ODD).noMail, nil)
+        BS:CheckCleanup(cleanupItem(ODD), true)
+        BS:SetBankName("Bankalt")
+        stub.fire("MAIL_SHOW")
+        eq(BS:MailChecked(), 0)
+        stub.fire("MAIL_CLOSED")
+        eq(cleanupItem(ODD).noMail, "Can't be mailed")
+        eq(cleanupItem(ODD).checked, false, "and starts unticked there")
+    end)
+    BS.TooltipLines, ITEM_CONJURED = realLines, nil
+    fillBags({})
+    truthy(ok, err)
+end)
+
 test("clean up: the page fills with both groups", function()
     addAgility()
-    fillBags({ { AGI_SCROLL, 3 }, { AGI_ELIXIR, 2 }, { POTION, 5 } })
+    fillBags({ { AGI_SCROLL, 3 }, { AGI_ELIXIR, 2 }, { POTION, 5 }, { POTION, 1, bound = true } })
     if not BuffSentinelEditor then BS:ToggleEditor() end
     BuffSentinelEditor.IsShown = function() return true end
     local menu, counts = {}, {}

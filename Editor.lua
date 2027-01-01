@@ -393,6 +393,8 @@ local function tooltipLines(itemId)
     return lines
 end
 
+BS.TooltipLines = tooltipLines
+
 local function givesWellFed(itemId)
     for _, line in ipairs(tooltipLines(itemId)) do
         local lower = line:lower()
@@ -1165,7 +1167,9 @@ end
 local CLEANUP_GROUPS = {
     { key = "weaker", title = "Weaker than an item on your list" },
     { key = "other", title = "Not on your list" },
+    { key = "nomail", title = "Can't be mailed (vendor only)" },       -- soulbound, conjured...: weaker or not
 }
+local function cleanupGroupOf(item) return item.noMail and "nomail" or item.group end
 
 local function cleanupTooltip(owner, item)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
@@ -1181,7 +1185,11 @@ local function cleanupTooltip(owner, item)
         end
     end
     local vendor, auction = BS:VendorPriceOf(item.id), BS:PriceOf(item.id)
-    if vendor and auction and auction > vendor then
+    if item.noMail then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(item.noMail .. (vendor == 0 and ": it can't be mailed, and vendors don't buy it."
+            or ": it can't be mailed, only sold to a vendor."), 1, 0.63, 0.13, true)
+    elseif vendor and auction and auction > vendor then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Worth more at the Auction House than at a vendor.", 1, 0.82, 0.36, true)
     end
@@ -1230,7 +1238,8 @@ local function buildCleanupPage(page)
         "With a vendor open: sells the checked items, up to 12 stacks a click, so all of it can be bought back.")
     sell:SetPoint("BOTTOMRIGHT", -12, 8)
     local mail = tipped(button(page, "Mail to bank", 100, function() box:ClearFocus() BS:MailChecked() end), "Mail to bank",
-        "With a mailbox open: fills in the recipient and attaches the checked items. You check the mail and press Send.")
+        "With a mailbox open: fills in the recipient and attaches the checked items that can be mailed. "
+            .. "You check the mail and press Send.")
     mail:SetPoint("RIGHT", sell, "LEFT", -6, 0)
     local none = button(page, "None", 56, function()
         for _, item in ipairs(cleanup) do BS:CheckCleanup(item, false) end
@@ -1272,9 +1281,9 @@ local function buildCleanupPage(page)
         for _, group in ipairs(CLEANUP_GROUPS) do
             local list, key = {}, "cleanup" .. group.key
             for _, item in ipairs(cleanup) do
-                if item.group == group.key then list[#list + 1] = item end
-                if item.group == group.key and item.checked then
-                    total = total + (BS:VendorPriceOf(item.id) or 0) * item.count
+                if cleanupGroupOf(item) == group.key then
+                    list[#list + 1] = item
+                    if item.checked then total = total + (BS:VendorPriceOf(item.id) or 0) * item.count end
                 end
             end
             if #list > 0 then
@@ -1299,7 +1308,8 @@ local function buildCleanupPage(page)
                 r.name:ClearAllPoints()
                 r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
                 r.name:SetPoint("RIGHT", r, "RIGHT", -260, 0)
-                r.name:SetText(Item.Name(item.id))
+                r.name:SetText(Item.Name(item.id) .. (item.noMail and ("  |cff9a968e" .. item.noMail
+                    .. (item.stronger and ", weaker" or "") .. "|r") or ""))
                 r.name:SetTextColor(unpack(C.text))
                 r.col2:ClearAllPoints()
                 r.col2:SetPoint("RIGHT", -210, 0)

@@ -37,7 +37,7 @@ read_globals = {
     "GetAddOnMetadata", "NUM_BAG_SLOTS",
     -- clean up: vendor and mailbox
     "UnitName", "GetContainerItemInfo", "UseContainerItem", "PickupContainerItem", "ClickSendMailItemButton",
-    "HasSendMailItem", "SendMailNameEditBox", "MailFrameTab2", "ATTACHMENTS_MAX_SEND",
+    "HasSendMailItem", "SendMailNameEditBox", "MailFrameTab2", "ATTACHMENTS_MAX_SEND", "ITEM_CONJURED",
     -- constants and helpers
     "LOCALIZED_CLASS_NAMES_MALE", "RAID_CLASS_COLORS", "tinsert", "wipe", "issecretvalue",
     -- optional addons

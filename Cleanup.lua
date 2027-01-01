@@ -15,7 +15,9 @@ local BS = ns.BS
 local Item = BS.Item
 
 local MAX_SELL = 12                  -- the vendor's buyback tab holds 12, so a click can be undone
-local choices = {}                   -- [itemID] = { group =, checked = }: what the player ticked
+local choices = {}                   -- [row key] = { group =, checked = }: what the player ticked
+local refusedByMail = {}             -- [itemID] = true: the mail didn't take it (this session)
+local conjured = {}                  -- [itemID] = true / false, once its tooltip has been read
 
 ------------------------------------------------------------------------ bags
 local function slotsIn(bag)
@@ -53,6 +55,28 @@ function BS:VendorPriceOf(itemId)
     return (select(11, getter(itemId)))
 end
 
+-- "Conjured Item" is a tooltip line; ITEM_CONJURED is that line in the game's language
+local function isConjured(itemId)
+    if conjured[itemId] == nil and ITEM_CONJURED then
+        local lines = BS.TooltipLines(itemId)
+        for _, line in ipairs(lines) do
+            if line == ITEM_CONJURED then conjured[itemId] = true return true end
+        end
+        if #lines > 1 then conjured[itemId] = false end      -- one line or none: not loaded yet
+    end
+    return conjured[itemId] or false
+end
+
+-- why a stack can't go by mail, or nil when it can
+local function noMailReason(info)
+    if info.bound then return "Soulbound" end
+    if isConjured(info.id) then return "Conjured" end
+    if refusedByMail[info.id] then return "Can't be mailed" end
+end
+
+-- stacks of one item that can be mailed and stacks that can't are two rows
+local function rowKey(info) return info.id .. (noMailReason(info) and ":nomail" or "") end
+
 ------------------------------------------------------------------------ what can go
 -- you carry an item of your list that is stronger than this one, and your level can use it
 local function strongerAtHand(itemId)
@@ -66,52 +90,55 @@ local function strongerAtHand(itemId)
     return false
 end
 
--- { { id =, group = "weaker" | "other", count =, stronger = list entry or nil, checked = }, ... }
+-- { { key =, id =, group = "weaker" | "other", noMail = reason or nil, count =,
+--     stronger = list entry or nil, checked = }, ... }
 function BS:CleanupItems()
-    local byId, list = {}, {}
+    local byKey, list = {}, {}
     eachSlot(function(info)
-        local item = byId[info.id]
+        local key = rowKey(info)
+        local item = byKey[key]
         if item == nil then
             item = false
             local kind = BS.ClassifyItem(info.id)
             if kind then
                 local stronger = kind == "buff" and BS:StrongerOnList({ id = info.id, type = "buff" }) or nil
                 if stronger or not BS:Has(info.id) then
-                    item = { id = info.id, group = stronger and "weaker" or "other", count = 0, stronger = stronger }
+                    item = { key = key, id = info.id, group = stronger and "weaker" or "other", noMail = noMailReason(info),
+                             count = 0, stronger = stronger }
                     list[#list + 1] = item
                 end
             end
-            byId[info.id] = item
+            byKey[key] = item
         end
         if item then item.count = item.count + info.count end
     end)
-    for id, choice in pairs(choices) do          -- gone, or there for another reason now: forget the tick
-        if not byId[id] or byId[id].group ~= choice.group then choices[id] = nil end
+    for key, choice in pairs(choices) do         -- gone, or there for another reason now: forget the tick
+        if not byKey[key] or byKey[key].group ~= choice.group then choices[key] = nil end
     end
     for _, item in ipairs(list) do
-        if choices[item.id] then item.checked = choices[item.id].checked
+        if choices[item.key] then item.checked = choices[item.key].checked
         else item.checked = item.group == "weaker" and strongerAtHand(item.id) end
     end
     table.sort(list, function(a, b)
         if a.group ~= b.group then return a.group == "weaker" end
         local nameA, nameB = Item.Name(a.id), Item.Name(b.id)
         if nameA ~= nameB then return nameA < nameB end
-        return a.id < b.id
+        return a.key < b.key
     end)
     return list
 end
 
 function BS:CheckCleanup(item, on)
     item.checked = on and true or false
-    choices[item.id] = { group = item.group, checked = item.checked }
+    choices[item.key] = { group = item.group, checked = item.checked }
 end
 
-local function checkedIds()
-    local ids, any = {}, false
+local function checkedRows()
+    local rows, any = {}, false
     for _, item in ipairs(BS:CleanupItems()) do
-        if item.checked then ids[item.id] = true any = true end
+        if item.checked then rows[item.key] = true any = true end
     end
-    return ids, any
+    return rows, any
 end
 
 ------------------------------------------------------------------------ vendor and mailbox
@@ -129,12 +156,12 @@ function BS:SellChecked()
     -- without a vendor the same call would use (drink, eat) the item instead of selling it
     if not open.merchant then BS.Chat("open a vendor first.") return 0, 0 end
     if InCombatLockdown() then BS.Chat("not in combat.") return 0, 0 end
-    local ids, any = checkedIds()
+    local rows, any = checkedRows()
     if not any then BS.Chat("nothing checked to sell.") return 0, 0 end
     local use = C_Container and C_Container.UseContainerItem or UseContainerItem
     local stacks, copper, more, unsellable = 0, 0, false, 0
     eachSlot(function(info, bag, slot)
-        if not ids[info.id] or info.locked then return end
+        if info.locked or not rows[rowKey(info)] then return end
         local price = BS:VendorPriceOf(info.id)
         if info.noValue or not price or price <= 0 then unsellable = unsellable + 1 return end
         if stacks == MAX_SELL then more = true return true end
@@ -166,7 +193,7 @@ function BS:MailChecked()
         return 0
     end
     if GetCursorInfo() then BS.Chat("put down what you are holding first.") return 0 end
-    local ids, any = checkedIds()
+    local rows, any = checkedRows()
     if not any then BS.Chat("nothing checked to mail.") return 0 end
 
     MailFrameTab2:Click()                                    -- the Send Mail tab
@@ -176,16 +203,17 @@ function BS:MailChecked()
         if not (HasSendMailItem and HasSendMailItem(i)) then free[#free + 1] = i end
     end
     local pickup = C_Container and C_Container.PickupContainerItem or PickupContainerItem
-    local stacks, bound, refused, more = 0, 0, 0, false
+    local stacks, left, refused, more = 0, 0, {}, false
     eachSlot(function(info, bag, slot)
-        if not ids[info.id] or info.locked then return end
-        if info.bound then bound = bound + 1 return end
+        if info.locked or not rows[rowKey(info)] then return end
+        if noMailReason(info) then left = left + 1 return end
         if not free[stacks + 1] then more = true return true end
         pickup(bag, slot)
         ClickSendMailItemButton(free[stacks + 1])
-        if GetCursorInfo() then                              -- not accepted (conjured...): back to the bag
+        if GetCursorInfo() then                              -- not accepted: back to the bag
             ClearCursor()
-            refused = refused + 1
+            refused[#refused + 1] = info.id
+            left = left + 1
         else
             stacks = stacks + 1
         end
@@ -195,8 +223,9 @@ function BS:MailChecked()
             :format(stacks, stacks == 1 and "" or "s", bank))
     end
     if more then BS.Chat("the mail is full. Send it, then click again for the rest.") end
-    if bound > 0 then BS.Chat(bound .. " soulbound stack(s) left out.") end
-    if refused > 0 then BS.Chat(refused .. " stack(s) can't be mailed.") end
+    if left > 0 then BS.Chat(left .. " checked stack(s) can't be mailed and stayed in your bags.") end
+    for _, id in ipairs(refused) do refusedByMail[id] = true end
+    if #refused > 0 and BS.onChange then BS.onChange() end   -- they move to the "can't be mailed" group
     return stacks
 end
 
