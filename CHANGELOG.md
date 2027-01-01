@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- Clean up page in the editor: consumables in your bags that are weaker than an item on your list, or not on it at all, with vendor and Auction House prices. *Sell checked* sells them to an open vendor (12 stacks a click, so everything fits in the buyback tab); *Mail to bank* attaches them to a mail for your bank character, which you check and send yourself. Only weaker items whose stronger version you carry come pre-checked. Items that can't be mailed (soulbound, conjured) have a group of their own.
+- Clean up page: items that can't be mailed (soulbound, conjured) have a group of their own, so what can go to your bank character is easy to tell apart.
+
+## 0.11.0
+
+- Clean up page in the editor: consumables in your bags that are weaker than an item on your list, or not on it at all, with vendor and Auction House prices. *Sell checked* sells them to an open vendor (12 stacks a click, so everything fits in the buyback tab); *Mail to bank* attaches them to a mail for your bank character, which you check and send yourself. Only weaker items whose stronger version you carry come pre-checked.
 
 ## 0.10.5
 
