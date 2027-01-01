@@ -1884,9 +1884,10 @@ end
 -- What's new: the News page of the editor shows these. Its menu item gets a small dot until the
 -- page has been opened once for this version. Update NEWS with each release that has news.
 local NEWS = {
-    version = "0.11.0",
+    version = "0.11.1",
     changes = {
-        "New Clean up page: consumables in your bags that are weaker than an item on your list, or not on it.",
+        "Clean up: items that can't be mailed (soulbound, conjured) now have a group of their own.",
+        "New Clean up page (0.11.0): consumables in your bags that are weaker than an item on your list, or not on it.",
         "Sell checked: sells them to an open vendor, 12 stacks a click, so everything fits in the buyback tab.",
         "Mail to bank: attaches them to a mail for your bank character. You check it and press Send.",
     },

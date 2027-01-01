@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
 
 - Clean up page: items that can't be mailed (soulbound, conjured) have a group of their own, so what can go to your bank character is easy to tell apart.
 
