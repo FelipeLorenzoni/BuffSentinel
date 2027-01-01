@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - Clean up page in the editor: consumables in your bags that are weaker than an item on your list, or not on it at all, with vendor and Auction House prices. *Sell checked* sells them to an open vendor (12 stacks a click, so everything fits in the buyback tab); *Mail to bank* attaches them to a mail for your bank character, which you check and send yourself. Only weaker items whose stronger version you carry come pre-checked.
 

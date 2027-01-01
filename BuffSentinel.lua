@@ -1884,12 +1884,11 @@ end
 -- What's new: the News page of the editor shows these. Its menu item gets a small dot until the
 -- page has been opened once for this version. Update NEWS with each release that has news.
 local NEWS = {
-    version = "0.10.5",
+    version = "0.11.0",
     changes = {
-        "Two items whose buffs share a name (Scroll of Agility and Elixir of Lesser Agility) are no longer taken for each other.",
-        "With two elixirs or scrolls for the same stat on your list, the stronger one is always asked for, "
-            .. "and the weaker one isn't while the stronger one is up.",
-        "A \"Weaker\" badge in My list and From bags shows which item is weaker than one already on your list.",
+        "New Clean up page: consumables in your bags that are weaker than an item on your list, or not on it.",
+        "Sell checked: sells them to an open vendor, 12 stacks a click, so everything fits in the buyback tab.",
+        "Mail to bank: attaches them to a mail for your bank character. You check it and press Send.",
     },
     thanks = "To the first 17 people who downloaded BuffSentinel: thank you! It is a small project made in "
         .. "spare time, and every download, comment and bug report helps it get better.",
