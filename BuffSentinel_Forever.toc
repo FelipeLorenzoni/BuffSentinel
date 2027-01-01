@@ -12,4 +12,5 @@
 
 BuffSentinel.lua
 Presets.lua
+Cleanup.lua
 Editor.lua

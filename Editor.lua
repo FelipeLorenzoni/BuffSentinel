@@ -4,6 +4,7 @@ BuffSentinel editor (/bsent): one window, a menu on the left and a table on the 
   My list      - what you watch, grouped by kind, with status, stock and actions (gear = item
                  settings in a side panel, arrows = order, x = remove)
   From bags    - consumables in your bags that aren't on the list yet (likely buffs pre-checked)
+  Clean up     - consumables you may not need any more: sell them or mail them to your bank
   Class buffs  - your class's self buffs, tick to watch
   Presets      - a ready-made list for a class, spec and level at four tiers
   Settings     - display, warnings, alerts and tests
@@ -354,6 +355,7 @@ end
 
 ------------------------------------------------------------------------ reading the bags
 local candidates = {}        -- { id, kind, likely, checked }
+local cleanup = {}           -- BS:CleanupItems(), as of the last refresh
 
 local function slotsIn(bag)
     if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) or 0 end
@@ -416,6 +418,7 @@ local function classify(itemId)
     if not hasUse then return nil end
     return "buff", false
 end
+BS.ClassifyItem = classify
 
 local function scanBags()
     local before = {}
@@ -1158,6 +1161,167 @@ local function buildBagsPage(page)
     end
 end
 
+------------------------------------------------------------------------ page: clean up
+local CLEANUP_GROUPS = {
+    { key = "weaker", title = "Weaker than an item on your list" },
+    { key = "other", title = "Not on your list" },
+}
+
+local function cleanupTooltip(owner, item)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    if not pcall(GameTooltip.SetItemByID, GameTooltip, item.id) then GameTooltip:AddLine(Item.Name(item.id)) end
+    if item.stronger then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Stronger on your list:", 1, 0.63, 0.13)
+        GameTooltip:AddLine(("%s  |cff9a968e%s, %d in bags|r"):format(Item.Name(item.stronger.id),
+            BS:EffectOf(item.stronger.id) or "", Item.Count(item.stronger.id)), 1, 1, 1)
+        if BS:Has(item.id) then
+            GameTooltip:AddLine("This one is on your list too: remove it there, or it will be on your next shopping list.",
+                0.8, 0.8, 0.8, true)
+        end
+    end
+    local vendor, auction = BS:VendorPriceOf(item.id), BS:PriceOf(item.id)
+    if vendor and auction and auction > vendor then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Worth more at the Auction House than at a vendor.", 1, 0.82, 0.36, true)
+    end
+    GameTooltip:Show()
+end
+
+local function buildCleanupPage(page)
+    pageHeader(page, "Clean up", "Consumables you may not need: sell them to a vendor or mail them to your bank character.")
+    columnHeader(page, -50, { { "Item", 30 }, { "In bags", -210, "RIGHT" }, { "Vendor, each", -110, "RIGHT" },
+                              { "AH, each", -14, "RIGHT" } })
+    local sf = scrollArea(page)
+    sf:SetPoint("TOPLEFT", 12, -72)
+    sf:SetPoint("BOTTOMRIGHT", -18, 44)
+    local rows = {}
+
+    local footer = hline(page, C.line)
+    footer:SetPoint("BOTTOMLEFT", 12, 36)
+    footer:SetPoint("BOTTOMRIGHT", -12, 36)
+    local label = text(page, F.small, "Bank character")
+    label:SetPoint("BOTTOMLEFT", 12, 14)
+    local box = CreateFrame("EditBox", nil, page)
+    box:SetSize(120, 22)
+    box:SetPoint("LEFT", label, "RIGHT", 8, 0)
+    box:SetAutoFocus(false)
+    box:SetFontObject(F.row)
+    box:SetTextInsets(6, 6, 0, 0)
+    fill(box, { 0.03, 0.03, 0.03, 1 })
+    outline(box, { 0.4, 0.33, 0.18, 1 })
+    box:SetText(BS:Options().bankName or "")
+    box:SetCursorPosition(0)
+    box:SetScript("OnTextChanged", function(self, typed) if typed then BS:SetBankName(self:GetText()) end end)
+    box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+
+    local function tipped(b, title, line)
+        b:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(title)
+            GameTooltip:AddLine(line, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        b:HookScript("OnLeave", GameTooltip_Hide)
+        return b
+    end
+    local sell = tipped(button(page, "Sell checked", 100, function() BS:SellChecked() end), "Sell checked",
+        "With a vendor open: sells the checked items, up to 12 stacks a click, so all of it can be bought back.")
+    sell:SetPoint("BOTTOMRIGHT", -12, 8)
+    local mail = tipped(button(page, "Mail to bank", 100, function() box:ClearFocus() BS:MailChecked() end), "Mail to bank",
+        "With a mailbox open: fills in the recipient and attaches the checked items. You check the mail and press Send.")
+    mail:SetPoint("RIGHT", sell, "LEFT", -6, 0)
+    local none = button(page, "None", 56, function()
+        for _, item in ipairs(cleanup) do BS:CheckCleanup(item, false) end
+        page:Fill()
+    end)
+    none:SetPoint("RIGHT", mail, "LEFT", -6, 0)
+    page.total = text(page, F.small, "")
+    page.total:SetPoint("RIGHT", none, "LEFT", -10, 0)
+    page.empty = text(page, F.small, "Nothing to clean up: every consumable in your bags is on your list.")
+    page.empty:SetPoint("CENTER", sf, "CENTER")
+
+    local function newItemRow()
+        local r = newRow(sf.content)
+        r.check = checkbox(r, function(self, on)
+            BS:CheckCleanup(self:GetParent().item, on)
+            page:Fill()
+        end)
+        r.check:SetPoint("LEFT", 8, 0)
+        r.ah = text(r, F.row)
+        r.ah:SetPoint("RIGHT", -14, 0)
+        r.vendor = text(r, F.row)
+        r.vendor:SetPoint("RIGHT", -110, 0)
+        return r
+    end
+
+    function page:Fill()
+        local n, y, total = 0, 0, 0
+        local function place(r)
+            r:SetPoint("TOPLEFT", 0, -y)
+            r:SetPoint("RIGHT", sf.content, "RIGHT")
+            r:Show()
+            y = y + r:GetHeight()
+        end
+        local function nextRow()
+            n = n + 1
+            rows[n] = rows[n] or newItemRow()
+            return rows[n]
+        end
+        for _, group in ipairs(CLEANUP_GROUPS) do
+            local list, key = {}, "cleanup" .. group.key
+            for _, item in ipairs(cleanup) do
+                if item.group == group.key then list[#list + 1] = item end
+                if item.group == group.key and item.checked then
+                    total = total + (BS:VendorPriceOf(item.id) or 0) * item.count
+                end
+            end
+            if #list > 0 then
+                local r = nextRow()
+                r.check:Hide() r.ah:Hide() r.vendor:Hide()
+                styleGroup(r, group.title, #list, collapsed[key])
+                r:SetScript("OnClick", function() collapsed[key] = not collapsed[key] page:Fill() end)
+                r:SetScript("OnEnter", nil)
+                place(r)
+            end
+            for _, item in ipairs(collapsed[key] and {} or list) do
+                local r = nextRow()
+                styleItem(r)
+                r.item = item
+                r.dot:Hide()
+                r.check:Show()
+                r.check:SetChecked(item.checked)
+                r.icon:Show()
+                r.icon:ClearAllPoints()
+                r.icon:SetPoint("LEFT", 30, 0)
+                r.icon:SetTexture(Item.Texture(item.id))
+                r.name:ClearAllPoints()
+                r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
+                r.name:SetPoint("RIGHT", r, "RIGHT", -260, 0)
+                r.name:SetText(Item.Name(item.id))
+                r.name:SetTextColor(unpack(C.text))
+                r.col2:ClearAllPoints()
+                r.col2:SetPoint("RIGHT", -210, 0)
+                r.col2:SetText("x" .. item.count)
+                local vendor, auction = BS:VendorPriceOf(item.id), BS:PriceOf(item.id)
+                r.vendor:Show()
+                r.vendor:SetText(vendor == 0 and "-" or BS:Money(vendor))
+                r.ah:Show()
+                r.ah:SetText(auction and BS:Money(auction) or "-")
+                r:SetScript("OnClick", function(self) self.check:Click() end)
+                r:SetScript("OnEnter", function(self) cleanupTooltip(self, self.item) end)
+                place(r)
+            end
+        end
+        hideFrom(rows, n + 1)
+        sf.content:SetHeight(math.max(1, y))
+        sf:Update()
+        page.total:SetText(total > 0 and ("Vendor: " .. BS:Money(total)) or "")
+        page.empty:SetShown(#cleanup == 0)
+    end
+end
+
 ------------------------------------------------------------------------ page: class buffs
 local function buildClassPage(page)
     local className = UnitClass("player") or ""
@@ -1602,6 +1766,7 @@ end
 local NAV = {
     { key = "list", label = "My list", icon = "Interface\\Icons\\INV_Potion_93" },
     { key = "bags", label = "From bags", icon = "Interface\\Icons\\INV_Misc_Bag_08" },
+    { key = "cleanup", label = "Clean up", icon = "Interface\\Icons\\INV_Misc_Coin_02" },
     { key = "class", label = "Class buffs", icon = "class" },
     { key = "presets", label = "Presets", icon = "Interface\\Icons\\INV_Misc_Book_09" },
     { key = "settings", label = "Settings", icon = "Interface\\Icons\\INV_Misc_Gear_01" },
@@ -1784,7 +1949,7 @@ local function createWindow()
     side.shop:HookScript("OnLeave", GameTooltip_Hide)
 
     -- pages
-    local builders = { list = buildListPage, bags = buildBagsPage, class = buildClassPage,
+    local builders = { list = buildListPage, bags = buildBagsPage, cleanup = buildCleanupPage, class = buildClassPage,
                        presets = buildPresetsPage, settings = buildSettingsPage, news = buildNewsPage }
     for key, build in pairs(builders) do
         local page = CreateFrame("Frame", nil, window)
@@ -1834,6 +1999,10 @@ function refresh(sidebarOnly)
     nav.bags.count:SetText(#candidates > 0 and #candidates or "")
     nav.news.new:SetShown(BS:NewsUnseen())
     if sidebarOnly then return end
+    cleanup = BS:CleanupItems()
+    local weaker = 0
+    for _, item in ipairs(cleanup) do if item.group == "weaker" then weaker = weaker + 1 end end
+    nav.cleanup.count:SetText(weaker > 0 and weaker or "")
     if pages[current] then pages[current]:Fill() end
     fillPanel()
 end

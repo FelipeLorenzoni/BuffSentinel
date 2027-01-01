@@ -35,6 +35,9 @@ read_globals = {
     "GetItemCount", "GetItemIcon", "GetItemInfo", "GetItemInfoInstant", "GetItemSpell", "GetSpellInfo",
     "GetContainerItemID", "GetContainerNumSlots", "GetInventoryItemID", "GetWeaponEnchantInfo",
     "GetAddOnMetadata", "NUM_BAG_SLOTS",
+    -- clean up: vendor and mailbox
+    "UnitName", "GetContainerItemInfo", "UseContainerItem", "PickupContainerItem", "ClickSendMailItemButton",
+    "HasSendMailItem", "SendMailNameEditBox", "MailFrameTab2", "ATTACHMENTS_MAX_SEND",
     -- constants and helpers
     "LOCALIZED_CLASS_NAMES_MALE", "RAID_CLASS_COLORS", "tinsert", "wipe", "issecretvalue",
     -- optional addons

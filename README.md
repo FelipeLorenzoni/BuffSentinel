@@ -18,6 +18,7 @@ Made for **WoW Forever**.
 - **Shopping list for Auctionator** - set a *Restock to* amount per item, click **Send to Auctionator** in the editor, and every item below its target lands in the Auctionator shopping list "BuffSentinel" with the amount you need. Prices and buying are up to Auctionator.
 - **Estimated cost** - with Auctionator (or TSM) installed, the editor turns the last Auction House prices into gold per hour for your list and for each preset, and the "Send to Auctionator" tooltip shows the estimated total.
 - **Upgrade hints** - an item on your list gets a green *Upgrade* badge when a stronger item of the same kind exists for your level (Scroll of Stamina -> Scroll of Stamina II at 20). *Replace* swaps it and keeps its settings.
+- **Clean up your bags** - the *Clean up* page lists consumables that are weaker than an item on your list, or not on it. Check them and click **Sell checked** at a vendor, or **Mail to bank** at a mailbox: it fills in your bank character and attaches the items, and you press Send.
 - **Hide the bar for a while** - know a buff is missing and don't want it now? `/bsent hide [minutes]`, the *Hide bar* button in Settings, or left-click the minimap button. The bar comes back when the time is up or when you press *Use next missing buff*; automatic alerts stay quiet meanwhile.
 - **Not in bags** - choose how missing items you don't carry are shown: glow, dim, or hide.
 - **Test warnings** - preview every kind of warning with your own list and settings.

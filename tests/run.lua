@@ -5,7 +5,7 @@ package.path = "./tests/?.lua;" .. package.path
 local stub = require("wow_stub")
 
 local ns = {}
-for _, file in ipairs({ "BuffSentinel.lua", "Presets.lua", "Editor.lua" }) do
+for _, file in ipairs({ "BuffSentinel.lua", "Presets.lua", "Cleanup.lua", "Editor.lua" }) do
     local chunk = assert(loadfile(file))
     chunk("BuffSentinel", ns)
 end
@@ -702,6 +702,135 @@ test("the editor can tell which of two items for the same stat is the weaker one
     eq(BS:StrongerOnList(elixir), nil, "the elixir is the best one")
     eq(BS:EffectOf(AGI_ELIXIR), "+8 Agility")
     truthy(not BS:Covers(AGI_SCROLL, 3389), "agility says nothing about armor")
+end)
+
+------------------------------------------------------------------------ clean up: sell or mail
+-- slots: { { id, count, bound =, noValue = }, ... } in bag 0; returns a log of what was done
+local POTION = 929
+local function fillBags(slots)
+    local log = { used = {}, attached = {}, cursor = nil }
+    stub.items[POTION] = { name = "Healing Potion", classID = 0, subClassID = 1, spell = "Healing Potion", spellId = 441 }
+    stub.bags = {}
+    for _, s in ipairs(slots) do stub.bags[s[1]] = (stub.bags[s[1]] or 0) + s[2] end
+    C_Container.GetContainerNumSlots = function(bag) return bag == 0 and #slots or 0 end
+    C_Container.GetContainerItemID = function(_, slot) return slots[slot] and slots[slot][1] end
+    C_Container.GetContainerItemInfo = function(_, slot)
+        local s = slots[slot]
+        return s and { itemID = s[1], stackCount = s[2], isBound = s.bound or false, hasNoValue = s.noValue or false }
+    end
+    C_Container.UseContainerItem = function(_, slot) log.used[#log.used + 1] = slot end
+    C_Container.PickupContainerItem = function(_, slot) log.cursor = slot end
+    C_Item.GetItemInfo = function() return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 10 end
+    function GetCursorInfo() if log.cursor then return "item" end end
+    function ClearCursor() log.cursor = nil end
+    function HasSendMailItem(i) return log.attached[i] ~= nil end
+    function ClickSendMailItemButton(i)
+        if slots[log.cursor].refused then return end
+        log.attached[i], log.cursor = log.cursor, nil
+    end
+    function UnitName() return "Main" end
+    MailFrameTab2 = CreateFrame("Button")
+    SendMailNameEditBox = { SetText = function(_, name) log.to = name end }
+    return log
+end
+
+local function cleanupItem(id)
+    for _, item in ipairs(BS:CleanupItems()) do if item.id == id then return item end end
+end
+
+test("clean up: only a weaker item whose stronger one you carry is pre-checked", function()
+    addAgility()
+    fillBags({ { AGI_SCROLL, 3 }, { AGI_ELIXIR, 2 }, { POTION, 5 }, { AGI_SCROLL, 1 } })
+    local scroll, potion = cleanupItem(AGI_SCROLL), cleanupItem(POTION)
+    eq(scroll.group, "weaker") eq(scroll.checked, true) eq(scroll.count, 4, "both stacks")
+    eq(potion.group, "other") eq(potion.checked, false, "never pre-checked")
+    eq(cleanupItem(AGI_ELIXIR), nil, "the best one stays")
+    fillBags({ { AGI_SCROLL, 3 } })
+    eq(cleanupItem(AGI_SCROLL).checked, false, "no elixir left: keep the scroll")
+    fillBags({ { AGI_SCROLL, 3 }, { AGI_ELIXIR, 2 } })
+    stub.level = 1
+    local checked = cleanupItem(AGI_SCROLL).checked
+    stub.level = 60
+    eq(checked, false, "the elixir can't be used yet")
+end)
+
+test("clean up: a tick is remembered until the item leaves the bags", function()
+    addAgility()
+    fillBags({ { POTION, 5 } })
+    BS:CheckCleanup(cleanupItem(POTION), true)
+    eq(cleanupItem(POTION).checked, true)
+    fillBags({})
+    BS:CleanupItems()
+    fillBags({ { POTION, 5 } })
+    eq(cleanupItem(POTION).checked, false)
+end)
+
+test("clean up: nothing is touched without a vendor or in combat", function()
+    addAgility()
+    local log = fillBags({ { AGI_SCROLL, 3 }, { AGI_ELIXIR, 2 } })
+    eq(BS:SellChecked(), 0)
+    stub.fire("MERCHANT_SHOW")
+    stub.combat = true
+    eq(BS:SellChecked(), 0)
+    stub.combat = false
+    stub.fire("MERCHANT_CLOSED")
+    eq(BS:SellChecked(), 0)
+    eq(#log.used, 0)
+end)
+
+test("clean up: sells checked stacks only, 12 a click, and skips what has no price", function()
+    addAgility()
+    local slots = { { AGI_ELIXIR, 2 }, { POTION, 5 }, { AGI_SCROLL, 1, noValue = true } }
+    for _ = 1, 14 do slots[#slots + 1] = { AGI_SCROLL, 2 } end
+    local log = fillBags(slots)
+    stub.fire("MERCHANT_SHOW")
+    local stacks, copper = BS:SellChecked()
+    stub.fire("MERCHANT_CLOSED")
+    eq(stacks, 12) eq(copper, 240) eq(#log.used, 12)
+    eq(log.used[1], 4, "elixir, unchecked potion and worthless stack left alone")
+end)
+
+test("clean up: mails to the bank character, without soulbound or refused items", function()
+    addAgility()
+    local log = fillBags({ { AGI_ELIXIR, 2 }, { AGI_SCROLL, 1, bound = true }, { AGI_SCROLL, 1, refused = true },
+                           { AGI_SCROLL, 3 }, { POTION, 5 } })
+    log.attached[1] = 99                                            -- something you attached yourself
+    BS:SetBankName("  Bankalt ")
+    eq(BS:MailChecked(), 0, "no mailbox open")
+    stub.fire("MAIL_SHOW")
+    BS:SetBankName("main")
+    eq(BS:MailChecked(), 0, "not to yourself")
+    BS:SetBankName("")
+    eq(BS:MailChecked(), 0, "no name")
+    BS:SetBankName("  Bankalt ")
+    eq(BS:MailChecked(), 1)
+    stub.fire("MAIL_CLOSED")
+    eq(log.to, "Bankalt")
+    eq(log.attached[1], 99, "kept")
+    eq(log.attached[2], 4)
+    eq(log.cursor, nil, "nothing left on the cursor")
+end)
+
+test("clean up: the page fills with both groups", function()
+    addAgility()
+    fillBags({ { AGI_SCROLL, 3 }, { AGI_ELIXIR, 2 }, { POTION, 5 } })
+    if not BuffSentinelEditor then BS:ToggleEditor() end
+    BuffSentinelEditor.IsShown = function() return true end
+    local menu, counts = {}, {}
+    for _, f in ipairs(stub.frames) do                               -- the menu items, in order
+        if rawget(f, "frame") and rawget(f, "count") then menu[#menu + 1] = f end
+    end
+    menu[3].count = { SetText = function(_, value) counts[#counts + 1] = value end }
+    local names = {}
+    local realName = BS.Item.Name
+    BS.Item.Name = function(id) names[id] = true return realName(id) end
+    local ok, err = pcall(menu[3]._scripts.OnClick, menu[3])
+    BS.Item.Name = realName
+    BuffSentinelEditor.IsShown = nil
+    fillBags({})
+    truthy(ok, err)
+    eq(counts[1], 1, "the menu shows how many weaker items there are")
+    truthy(names[AGI_SCROLL] and names[POTION], "both rows")
 end)
 
 ------------------------------------------------------------------------ what's new

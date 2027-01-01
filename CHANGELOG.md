@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Clean up page in the editor: consumables in your bags that are weaker than an item on your list, or not on it at all, with vendor and Auction House prices. *Sell checked* sells them to an open vendor (12 stacks a click, so everything fits in the buyback tab); *Mail to bank* attaches them to a mail for your bank character, which you check and send yourself. Only weaker items whose stronger version you carry come pre-checked.
+
 ## 0.10.5
 
 - Fixed: two items whose buffs have the same name (Scroll of Agility +5 and Elixir of Lesser Agility +8, both "Agility") were taken for each other, so using the scroll took the elixir off the bar. Buffs are now matched by spell ID.

@@ -427,6 +427,12 @@ function BS:StrongerOnList(entry)
     end
 end
 
+-- level needed to use an item of the catalog (0 when it isn't there)
+function BS:RequiredLevel(itemId)
+    local row = catalogRow(itemId)
+    return row and row[2] or 0
+end
+
 function BS:EffectOf(itemId)
     local row = catalogRow(itemId)
     return row and effectText(row[4]) or nil
